@@ -1,5 +1,5 @@
 import { isValidField } from "./schema";
-import { normalizeForCompare, sameValue } from "./text";
+import { normalizeForCompare, sameValue, similarity } from "./text";
 import type { Candidate, Creator, Issue, ItemData, Message, Severity, SourceId, Suggestion } from "./types";
 
 interface Change {
@@ -131,6 +131,21 @@ export class Draft {
 	 * unticked alternative.
 	 */
 	mergeCandidate(c: Candidate): void {
+		// Found by the item's own DOI/ISBN: first make sure it is the same work
+		if (c.verifiedBy) {
+			const tf = c.fields.title ? "title" : c.fields.bookTitle ? "bookTitle" : null;
+			const mine = tf ? this.get(tf) : "";
+			if (tf && mine.trim()) {
+				const theirs = c.fields[tf];
+				const short = (t: string) => t.split(/\s*[:;.?]\s/)[0];
+				const sim = Math.max(similarity(mine, theirs), similarity(short(mine), short(theirs)), extends_(mine, theirs) || extends_(theirs, mine) ? 1 : 0);
+				if (sim < 0.5) {
+					this.issue("warning", "oc-issue-id-mismatch", { id: c.verifiedBy, title: theirs.slice(0, 120) }, tf);
+					return;
+				}
+			}
+		}
+		let corrected = 0;
 		for (const [field, value] of Object.entries(c.fields)) {
 			if (!value || !this.isValid(field)) continue;
 			const current = this.get(field);
@@ -145,6 +160,16 @@ export class Draft {
 				// The source adds to what is there (e.g. a subtitle, or the phase of an ICJ case)
 				this.set(field, value, c.source, { id: "oc-reason-extended", args: { source: c.source } }, true);
 			} else if (
+				c.verifiedBy &&
+				VERIFY.has(field) &&
+				!sameValue(current, value) &&
+				!equivalentDate(field, current, value) &&
+				!(/date/i.test(field) && yearOf(current) === yearOf(value))
+			) {
+				// The record for the item's own identifier says otherwise: correct it
+				this.set(field, value, c.source, { id: "oc-reason-verified-differs", args: { source: c.source, id: c.verifiedBy } }, true);
+				corrected++;
+			} else if (
 				!sameValue(current, value) &&
 				!sameValue(this.originalValue(field), value) &&
 				!equivalentDate(field, current, value) &&
@@ -157,7 +182,11 @@ export class Draft {
 		}
 		if (c.creators?.length && this.creators().length === 0) {
 			this.setCreators(c.creators, c.source, { id: "oc-reason-filled", args: { source: c.source } });
+		} else if (c.verifiedBy && c.creators?.length && !sameSurnames(this.creators(), c.creators)) {
+			this.setCreators(c.creators, c.source, { id: "oc-reason-verified-differs", args: { source: c.source, id: c.verifiedBy } });
+			corrected++;
 		}
+		if (corrected) this.issue("warning", "oc-issue-verified-differences", { count: corrected, id: c.verifiedBy ?? "", source: c.source });
 		for (const note of c.notes ?? []) this.issue("info", note.id, note.args);
 		for (const line of c.extraLines ?? []) {
 			this.addExtraLine(line, c.source, { id: "oc-reason-extra", args: { source: c.source } });
@@ -210,6 +239,25 @@ export class Draft {
 		}
 		return { issues: this.issues, suggestions };
 	}
+}
+
+/** Fields checked against the record for the item's own DOI/ISBN */
+const VERIFY = new Set(["title", "publicationTitle", "bookTitle", "volume", "issue", "pages", "date", "publisher", "edition"]);
+
+function yearOf(s: string): string {
+	return /\b(1[5-9]\d\d|20\d\d)\b/.exec(s)?.[1] ?? "";
+}
+
+/** Same authors (surnames, in any order)? */
+function sameSurnames(a: Creator[], b: Creator[]): boolean {
+	const names = (l: Creator[]) =>
+		l
+			.filter((c) => !/editor|translator|contributor/.test(c.creatorType) || l.every((x) => x.creatorType === c.creatorType))
+			.map((c) => normalizeForCompare(c.lastName ?? c.name ?? ""))
+			.filter(Boolean)
+			.sort()
+			.join("|");
+	return names(a) === names(b);
 }
 
 /** True when `value` is `current` plus more text, ignoring case and punctuation. */

@@ -19,6 +19,9 @@ export interface CatalogueHit {
 	year: string;
 	publisher?: string;
 	place?: string;
+	/** ISBN of this particular record (edition), when the catalogue gives one */
+	isbn?: string;
+	pages?: string;
 }
 
 const short = (t: string) => t.split(/\s*[:;]\s*/)[0].trim();
@@ -56,9 +59,57 @@ export async function nbHits(env: Env, title: string, author?: string): Promise<
 			creators: (m.creators ?? []).map((a: string) => catalogueName(a)),
 			year: /\b(1[5-9]\d\d|20\d\d)\b/.exec(m.originInfo?.issued ?? "")?.[1] ?? "",
 			publisher: m.originInfo?.publisher,
+			isbn: m.identifiers?.isbn13?.[0],
 		};
 	});
 }
+
+/** National Library record for an ISBN */
+export async function nbByISBN(env: Env, isbn: string): Promise<CatalogueHit | null> {
+	const res = await getJSON<any>(env, `https://api.nb.no/catalog/v1/items?q=${encodeURIComponent(`isbn:${isbn}`)}&size=3`);
+	const m = res._embedded?.items?.[0]?.metadata;
+	if (!m) return null;
+	return {
+		source: "nb",
+		title: collapse((m.title ?? "").replace(/\s+:\s+/g, ": ")),
+		creators: (m.creators ?? []).map((a: string) => catalogueName(a)),
+		year: /\b(1[5-9]\d\d|20\d\d)\b/.exec(m.originInfo?.issued ?? "")?.[1] ?? "",
+		publisher: m.originInfo?.publisher,
+		isbn: m.identifiers?.isbn13?.[0] ?? isbn,
+	};
+}
+
+// ---------------------------------------------------------------- Google Books (opt-in)
+
+function googleHit(v: any): CatalogueHit {
+	const ids: { type: string; identifier: string }[] = v.industryIdentifiers ?? [];
+	return {
+		source: "google-books",
+		title: [v.title, v.subtitle].filter(Boolean).join(": "),
+		creators: (v.authors ?? []).map((a: string) => splitName(a)),
+		year: /\b(1[5-9]\d\d|20\d\d)\b/.exec(v.publishedDate ?? "")?.[1] ?? "",
+		publisher: v.publisher,
+		isbn: ids.find((i) => i.type === "ISBN_13")?.identifier ?? ids.find((i) => i.type === "ISBN_10")?.identifier,
+		pages: v.pageCount ? String(v.pageCount) : undefined,
+	};
+}
+
+const googleKey = (env: Env) => (env.apiKeys?.google ? `&key=${encodeURIComponent(env.apiKeys.google)}` : "");
+
+export async function googleBooksHits(env: Env, title: string, author?: string): Promise<CatalogueHit[]> {
+	const q = `intitle:"${short(title).replace(/"/g, "")}"` + (author ? `+inauthor:"${author.replace(/"/g, "")}"` : "");
+	const res = await getJSON<any>(env, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=10&printType=books${googleKey(env)}`);
+	return (res.items ?? []).map((it: any) => googleHit(it.volumeInfo ?? {}));
+}
+
+export async function googleByISBN(env: Env, isbn: string): Promise<CatalogueHit | null> {
+	const res = await getJSON<any>(env, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`isbn:${isbn}`)}${googleKey(env)}`);
+	const v = res.items?.[0]?.volumeInfo;
+	return v ? googleHit(v) : null;
+}
+
+/** Google Books is only used when switched on in the settings (it sends titles to Google) */
+export const googleEnabled = (env: Env) => env.enabledSources?.["google-books"] === true;
 
 export async function openAlexBookHits(env: Env, title: string): Promise<CatalogueHit[]> {
 	const key = env.apiKeys?.openalex ? `&api_key=${encodeURIComponent(env.apiKeys.openalex)}` : "";
@@ -77,13 +128,14 @@ export async function openAlexBookHits(env: Env, title: string): Promise<Catalog
 const surname = (c: Creator | undefined) => normalizeForCompare(c?.lastName ?? c?.name ?? "");
 
 /** Search the catalogues and decide on one book, or none. */
-export async function findBook(env: Env, title: string, creators: Creator[]): Promise<Candidate | null> {
+export async function findBook(env: Env, title: string, creators: Creator[], year?: string): Promise<Candidate | null> {
 	const author = creators[0]?.lastName ?? creators[0]?.name;
 	const searches: [SourceId, () => Promise<CatalogueHit[]>][] = [
 		["openlibrary", () => openLibraryHits(env, title, author)],
 		["nb", () => nbHits(env, title, author)],
 		["openalex", () => openAlexBookHits(env, title)],
 	];
+	if (googleEnabled(env)) searches.push(["google-books", () => googleBooksHits(env, title, author)]);
 	const hits: (CatalogueHit & { score: number })[] = [];
 	for (const [id, search] of searches) {
 		if (env.enabledSources?.[id] === false) continue;
@@ -126,6 +178,10 @@ export async function findBook(env: Env, title: string, creators: Creator[]): Pr
 		date: dated?.year ?? "",
 		publisher: dated?.publisher ?? "",
 	};
+	// a missing ISBN: only from a record of the same edition (same year as the item, if it has one)
+	// (the record that gave the year, or one with the item's own year: never an ISBN of another edition)
+	const withIsbn = year ? chosen.find((h) => h.isbn && h.year === year) : dated?.isbn ? dated : undefined;
+	if (withIsbn?.isbn) fields.ISBN = withIsbn.isbn;
 	// don't offer a shorter form of a title the item already has
 	if (!normalizeForCompare(title).startsWith(normalizeForCompare(best.title))) fields.title = best.title;
 	return { source: best.source, fields, creators: names, confidence: author ? best.score : 0.9 };

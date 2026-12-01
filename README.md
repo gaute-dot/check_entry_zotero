@@ -1,6 +1,6 @@
-# OSCOLA Check for Zotero
+# Meta Checker for Zotero
 
-A Zotero plugin that checks items against the requirements of OSCOLA (the Oxford University Standard for Citation of Legal Authorities). It looks up missing metadata in online legal and academic sources and **suggests** changes. Nothing is changed until you tick a suggestion and click **Apply selected**.
+A Zotero plugin (formerly "OSCOLA Check") that checks and completes item metadata and makes citations meet the requirements of OSCOLA (the Oxford University Standard for Citation of Legal Authorities). It looks up missing metadata in online legal and academic sources and **suggests** changes. Nothing is changed until you tick a suggestion and click **Apply selected**.
 
 The interface is available in English and Norwegian (Bokmål). It follows Zotero's language setting.
 
@@ -10,17 +10,17 @@ The interface is available in English and Norwegian (Bokmål). It follows Zotero
 
 - Zotero 8 or later. The plugin uses the menu API introduced in Zotero 8.
 - The **OSCOLA 4th edition** citation style installed in Zotero (Settings → Cite → Styles → Get Additional Styles). The rules are written to match how this style prints each field.
-- For UN resolutions and treaties: the adjusted style **OSCOLA 4th edition (international materials)**, which ships with the plugin. Install it from **Zotero Settings → OSCOLA Check → Install the adjusted OSCOLA style…** (see [International materials](#international-materials)).
+- For UN resolutions and treaties: the adjusted style **OSCOLA 4th edition (international materials)**, which ships with the plugin. Install it from **Zotero Settings → Meta Checker → Install the adjusted OSCOLA style…** (see [International materials](#international-materials)).
 
 ## Installation
 
-1. Build the plugin (see [Development](#development)) or download `oscola-check-<version>.xpi` from a release.
+1. Build the plugin (see [Development](#development)) or download `meta-checker-<version>.xpi` from a release.
 2. In Zotero: **Tools → Plugins → ⚙ → Install Plugin From File…** and choose the `.xpi` file.
 
 ## Usage
 
 1. Select one or more items in your library.
-2. Right-click and choose **Check for OSCOLA…**
+2. Right-click and choose **Check metadata…**
 3. The review window lists, for each item:
    - **Notes:** problems that cannot be fixed automatically (missing fields, year mismatches, limits of the style).
    - **Suggested changes:** each with the current value, the suggested value, the reason and the source.
@@ -39,7 +39,7 @@ A scan is only a picture of each page, so there is no text to read the author fr
 - **Windows:** install Tesseract from [UB Mannheim](https://github.com/UB-Mannheim/tesseract/wiki) and poppler; set their paths in the settings if they are not found.
 - **Linux:** `sudo apt install tesseract-ocr poppler-utils`.
 
-Settings → OSCOLA Check: switch recognition on/off, the number of pages to read (default 4), the languages (default `eng`; e.g. `eng+nor` after `brew install tesseract-lang`), and the program paths if they are not found automatically. If the programs are missing, the review window says so and how to install them.
+Settings → Meta Checker: switch recognition on/off, the number of pages to read (default 4), the languages (default `eng`; e.g. `eng+nor` after `brew install tesseract-lang`), and the program paths if they are not found automatically. If the programs are missing, the review window says so and how to install them.
 
 Recognised values are confirmed in the book catalogues where possible (see below) and are otherwise marked as guessed.
 
@@ -49,7 +49,7 @@ Books missing an author or year are looked up by title in **Open Library**, the 
 
 ### Files without an item
 
-Select one or more files that have no Zotero item yet (PDFs, EPUBs or snapshots shown at the top level of the library) and choose **Check for OSCOLA…**. The plugin then:
+Select one or more files that have no Zotero item yet (PDFs, EPUBs or snapshots shown at the top level of the library) and choose **Check metadata…**. The plugin then:
 
 1. tries **Zotero's own recognition** first (the same service as "Retrieve Metadata for PDF"), which identifies most academic articles and books by DOI, ISBN or arXiv ID;
 2. otherwise reads **database cover pages**: HeinOnline (built from its Bluebook, APA and Chicago citations, which each have gaps or OCR errors; Hein's own "OSCOLA" line is not used, as it is not in OSCOLA form), JSTOR and SSRN;
@@ -60,18 +60,30 @@ Select one or more files that have no Zotero item yet (PDFs, EPUBs or snapshots 
 
 If nothing can be identified, the window proposes a draft item from the text. A wrong title is worse than none, so running text (such as a preface) is never used as a title, and neither are meaningless file names ("download.pdf", "85071237-https…"). Scanned files without text recognition (OCR) cannot be read.
 
-Settings (**Zotero Settings → OSCOLA Check**):
+Up to three items are checked at the same time, and the sources for an item are asked in parallel, so large selections are faster. If a check fails, the error is shown for that item instead of the check stopping silently.
+
+Settings (**Zotero Settings → Meta Checker**):
 - Turn individual online sources on or off.
 - Optionally give an e-mail address for Crossref's "polite pool" (faster responses). None is sent by default.
 - Install the adjusted OSCOLA style for international materials.
+
+## Checking the data an item already has
+
+- **Identifiers are validated:** ISBNs (length and check digit), ISSNs and DOIs. An invalid one is flagged.
+- **Identifiers are found wherever they are written:** in Extra, the URL, the item's notes, or the first pages of its PDF (a DOI only when labelled or as a doi.org link, an ISBN only when labelled "ISBN"), for all item types. A found ISBN is moved into the ISBN field, and replaces an invalid one there.
+- **Every field is checked against the record for the item's own DOI or ISBN** (Crossref/OpenAlex for DOIs; Open Library, the Norwegian National Library and, if switched on, Google Books for ISBNs). Title, authors, year, journal, volume, issue, pages, publisher and edition that differ are **corrected** (ticked, with the reason "differs from the record for the item's own DOI/ISBN"), not only filled when empty. A different precision of the same year (2015 vs 2015-03-11) is not treated as an error.
+- **A wrong identifier is caught:** if the record for the DOI/ISBN is clearly a different work (the titles do not match), the item is flagged and nothing is copied from that record.
+- **Missing identifiers are found:** a DOI by title search (Crossref, OpenAlex), an ISBN from a catalogue record of the same edition (same year).
 
 ## Data sources
 
 | Source | Used for | Looked up by |
 |---|---|---|
-| [Crossref](https://api.crossref.org) | Journal articles, book chapters, books with a DOI | DOI, or title + first author for articles |
-| [OpenAlex](https://openalex.org) | Fallback when Crossref returns nothing | DOI |
-| [Open Library](https://openlibrary.org) | Books, edited books | ISBN |
+| [Crossref](https://api.crossref.org) | Articles, chapters, conference papers, preprints, books with a DOI | DOI; or title + first author + year (then the main title alone) |
+| [OpenAlex](https://openalex.org) | Fallback when Crossref returns nothing; books | DOI; title |
+| [Open Library](https://openlibrary.org) | Books, edited books | ISBN; title + author |
+| [Norwegian National Library](https://api.nb.no) | Books (also English) | ISBN; title + author |
+| [Google Books](https://books.google.com) — **off by default** | Books | ISBN; title + author. Switch on in the settings; sends titles and ISBNs to Google. An API key avoids Google's shared daily limit |
 | [legislation.gov.uk](https://www.legislation.gov.uk) | UK Acts and statutory instruments | URL, SI number, or title + year |
 | [Find Case Law](https://caselaw.nationalarchives.gov.uk) (The National Archives) | UK judgments, roughly 2001 onwards | Neutral citation, or exact case name |
 | [EUR-Lex](https://eur-lex.europa.eu) (Publications Office SPARQL endpoint) | EU legislation and CJEU/General Court cases | CELEX, case number (C-/T-), ECLI |
@@ -154,7 +166,7 @@ npm run check      # type-check, unit tests, build
 ```
 
 ```bash
-npm run build      # build/oscola-check-<version>.xpi
+npm run build      # build/meta-checker-<version>.xpi
 ```
 
 ```bash

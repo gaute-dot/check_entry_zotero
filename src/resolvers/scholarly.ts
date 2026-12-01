@@ -4,8 +4,16 @@ import { isoDate, normalizeForCompare, similarity, stripTags } from "../core/tex
 import type { Candidate, Creator, Env, ItemData } from "../core/types";
 import type { Resolver } from "./index";
 import { getJSON, splitName } from "./util";
+import { findBook, googleByISBN, googleEnabled, nbByISBN, type CatalogueHit } from "./catalogues";
+import { isbn13 } from "../core/identifiers";
 
-const SCHOLARLY_TYPES = ["journalArticle", "bookSection", "book", "report", "conferencePaper", "thesis"];
+const SCHOLARLY_TYPES = [
+	"journalArticle", "bookSection", "book", "report", "conferencePaper", "thesis", "preprint",
+	"magazineArticle", "newspaperArticle", "encyclopediaArticle", "dictionaryEntry", "document", "manuscript", "webpage",
+];
+/** Types that are searched by title when they have no DOI (books go to the book catalogues) */
+const SEARCHABLE = ["journalArticle", "preprint", "conferencePaper", "bookSection", "encyclopediaArticle", "magazineArticle"];
+const yearOfItem = (item: ItemData) => /\b(1[5-9]\d\d|20\d\d)\b/.exec(item.fields.date ?? "")?.[1] ?? "";
 
 function titleOf(item: ItemData): string {
 	return item.fields.title ?? "";
@@ -91,7 +99,7 @@ export function crossrefToCandidate(w: CrossrefWork, itemType: string, confidenc
 export const crossref: Resolver = {
 	id: "crossref",
 	applies: (item: ItemData, d: Detected) =>
-		SCHOLARLY_TYPES.includes(item.itemType) && (!!d.doi || (item.itemType === "journalArticle" && !!titleOf(item))),
+		SCHOLARLY_TYPES.includes(item.itemType) && (!!d.doi || (SEARCHABLE.includes(item.itemType) && titleOf(item).length >= 8)),
 	async resolve(item: ItemData, d: Detected, env: Env) {
 		const mailto = env.contactEmail ? `mailto=${encodeURIComponent(env.contactEmail)}` : "";
 		if (d.doi) {
@@ -99,16 +107,24 @@ export const crossref: Resolver = {
 				env,
 				`https://api.crossref.org/works/${encodeURIComponent(d.doi)}${mailto ? "?" + mailto : ""}`,
 			);
-			return crossrefToCandidate(res.message, item.itemType, 1);
+			return { ...crossrefToCandidate(res.message, item.itemType, 1), verifiedBy: `DOI ${d.doi}` };
 		}
-		const q = [titleOf(item), firstAuthorLast(item)].filter(Boolean).join(" ");
-		const res = await getJSON<{ message: { items: CrossrefWork[] } }>(
-			env,
-			`https://api.crossref.org/works?rows=5&query.bibliographic=${encodeURIComponent(q)}${mailto ? "&" + mailto : ""}`,
-		);
-		return bestMatch(item, res.message.items ?? [], (w) => [w.title?.[0], w.subtitle?.[0]].filter(Boolean).join(": "), (w, conf) =>
-			crossrefToCandidate(w, item.itemType, conf),
-		);
+		// 1. full title + first author + year; 2. main title only (before a colon)
+		const title = titleOf(item);
+		const author = firstAuthorLast(item);
+		const year = yearOfItem(item);
+		const queries = [[title, year].filter(Boolean).join(" "), title.split(/\s*[:;]\s/)[0]];
+		let low: Candidate | null = null;
+		for (const q of [...new Set(queries)]) {
+			const params = `rows=10&query.bibliographic=${encodeURIComponent(q)}` + (author ? `&query.author=${encodeURIComponent(author)}` : "");
+			const res = await getJSON<{ message: { items: CrossrefWork[] } }>(env, `https://api.crossref.org/works?${params}${mailto ? "&" + mailto : ""}`);
+			const c = bestMatch(item, res.message.items ?? [], (w) => [w.title?.[0], w.subtitle?.[0]].filter(Boolean).join(": "), (w, conf) =>
+				crossrefToCandidate(w, item.itemType, conf),
+			);
+			if (c && c.confidence >= 0.8) return c;
+			low ??= c;
+		}
+		return low;
 	},
 };
 
@@ -148,29 +164,41 @@ interface OpenAlexWork {
 export const openalex: Resolver = {
 	id: "openalex",
 	fallbackFor: "crossref",
-	applies: (item, d) => SCHOLARLY_TYPES.includes(item.itemType) && !!d.doi,
+	applies: (item, d) => SCHOLARLY_TYPES.includes(item.itemType) && (!!d.doi || (SEARCHABLE.includes(item.itemType) && titleOf(item).length >= 8)),
 	async resolve(item, d, env) {
-		const w = await getJSON<OpenAlexWork>(env, `https://api.openalex.org/works/doi:${encodeURIComponent(d.doi!)}`);
-		const b = w.biblio ?? {};
-		const pages = b.first_page ? b.first_page + (b.last_page && b.last_page !== b.first_page ? "–" + b.last_page : "") : "";
-		const fields: Record<string, string> = {
-			title: stripTags(w.display_name ?? ""),
-			date: w.publication_date ?? (w.publication_year ? String(w.publication_year) : ""),
-			DOI: d.doi!,
-			pages,
-		};
-		if (item.itemType === "journalArticle") {
-			Object.assign(fields, {
-				publicationTitle: w.primary_location?.source?.display_name ?? "",
-				volume: b.volume ?? "",
-				issue: b.issue ?? "",
-				ISSN: w.primary_location?.source?.issn_l ?? "",
-			});
+		const key = env.apiKeys?.openalex ? `api_key=${encodeURIComponent(env.apiKeys.openalex)}` : "";
+		if (!d.doi) {
+			const res = await getJSON<{ results?: OpenAlexWork[] }>(
+				env,
+				`https://api.openalex.org/works?search=${encodeURIComponent(titleOf(item))}&per-page=10${key ? "&" + key : ""}`,
+			);
+			return bestMatch(item, res.results ?? [], (w) => w.display_name ?? "", (w, conf) => ({ ...openAlexToCandidate(w, item, w.doi?.replace(/^https?:\/\/doi\.org\//, "") ?? ""), confidence: conf }));
 		}
-		const creators = (w.authorships ?? []).map((a) => splitName(a.author?.display_name ?? "")).filter((c) => c.lastName || c.name);
-		return { source: "openalex", fields, creators, confidence: 1 };
+		const w = await getJSON<OpenAlexWork>(env, `https://api.openalex.org/works/doi:${encodeURIComponent(d.doi!)}${key ? "?" + key : ""}`);
+		return { ...openAlexToCandidate(w, item, d.doi!), verifiedBy: `DOI ${d.doi}` };
 	},
 };
+
+function openAlexToCandidate(w: OpenAlexWork, item: ItemData, doi: string): Candidate {
+	const b = w.biblio ?? {};
+	const pages = b.first_page ? b.first_page + (b.last_page && b.last_page !== b.first_page ? "–" + b.last_page : "") : "";
+	const fields: Record<string, string> = {
+		title: stripTags(w.display_name ?? ""),
+		date: w.publication_date ?? (w.publication_year ? String(w.publication_year) : ""),
+		DOI: doi,
+		pages,
+	};
+	if (item.itemType === "journalArticle") {
+		Object.assign(fields, {
+			publicationTitle: w.primary_location?.source?.display_name ?? "",
+			volume: b.volume ?? "",
+			issue: b.issue ?? "",
+			ISSN: w.primary_location?.source?.issn_l ?? "",
+		});
+	}
+	const creators = (w.authorships ?? []).map((a) => splitName(a.author?.display_name ?? "")).filter((c) => c.lastName || c.name);
+	return { source: "openalex", fields, creators, confidence: 1 };
+}
 
 // ---------------------------------------------------------------- Open Library (books by ISBN)
 
@@ -184,75 +212,63 @@ interface OpenLibraryBook {
 	number_of_pages?: number;
 }
 
-interface OpenLibraryDoc {
-	title?: string;
-	subtitle?: string;
-	author_name?: string[];
-	first_publish_year?: number;
-	publisher?: string[];
-	publish_place?: string[];
-}
-
-/** Books without an ISBN: search by title (and first author); accept only a clear match. */
-async function searchOpenLibrary(item: ItemData, env: Env): Promise<Candidate | null> {
-	const title = item.fields.title ?? "";
-	const short = title.split(/[:;]/)[0].trim();
-	const last = firstAuthorLast(item);
-	const url =
-		`https://openlibrary.org/search.json?title=${encodeURIComponent(short)}` +
-		(last ? `&author=${encodeURIComponent(last)}` : "") +
-		"&limit=10&fields=title,subtitle,author_name,first_publish_year,publisher,publish_place";
-	const res = await getJSON<{ docs?: OpenLibraryDoc[] }>(env, url);
-	let best: { doc: OpenLibraryDoc; score: number } | null = null;
-	let close = 0;
-	for (const doc of res.docs ?? []) {
-		const full = [doc.title, doc.subtitle].filter(Boolean).join(": ");
-		const score = Math.max(similarity(title, full), similarity(short, doc.title ?? ""));
-		if (score >= 0.85) close++;
-		if (!best || score > best.score) best = { doc, score };
+function hitToCandidate(h: CatalogueHit, itemType: string, verifiedBy?: string): Candidate {
+	const fields: Record<string, string> = { date: h.year, publisher: h.publisher ?? "" };
+	if (itemType === "book") {
+		fields.title = h.title;
+		if (h.pages) fields.numPages = h.pages;
+		return { source: h.source, fields, creators: h.creators, confidence: 1, verifiedBy };
 	}
-	if (!best || best.score < 0.85) return null;
-	const doc = best.doc;
-	const authors = doc.author_name ?? [];
-	// without an author to compare with, a title match alone is not enough
-	// Without an author to compare with, only an exact title that no other book shares is accepted
-	const authorOK = last ? authors.some((a) => a.toLowerCase().includes(last.toLowerCase())) : best.score >= 0.97 && close === 1;
-	const theirs = [doc.title, doc.subtitle].filter(Boolean).join(": ");
-	const fields: Record<string, string> = {
-		// don't offer a shorter form of the title the item already has
-		title: normalizeForCompare(title).startsWith(normalizeForCompare(theirs)) ? "" : theirs,
-		date: doc.first_publish_year ? String(doc.first_publish_year) : "",
-		publisher: doc.publisher?.[0] ?? "",
-		place: doc.publish_place?.[0] ?? "",
-	};
-	return { source: "openlibrary", fields, creators: authors.map((a) => splitName(a)), confidence: authorOK ? best.score : 0.6 };
+	fields.bookTitle = h.title;
+	return { source: h.source, fields, confidence: 1, verifiedBy };
 }
 
+/**
+ * Books: by ISBN in Open Library, then the National Library, then Google Books
+ * (if switched on); without an ISBN, by title and author in all catalogues.
+ */
 export const openlibrary: Resolver = {
 	id: "openlibrary",
+	sources: ["openlibrary", "nb", "google-books"],
 	applies: (item, d) => ((item.itemType === "book" || item.itemType === "bookSection") && !!d.isbn) || (item.itemType === "book" && !!item.fields.title),
 	async resolve(item, d, env) {
-		if (!d.isbn) return searchOpenLibrary(item, env);
-		const key = `ISBN:${d.isbn}`;
-		const res = await getJSON<Record<string, OpenLibraryBook>>(
-			env,
-			`https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(key)}&format=json&jscmd=data`,
-		);
-		const b = res[key];
-		if (!b) return null;
-		const title = [b.title, b.subtitle].filter(Boolean).join(": ");
-		const year = /\b(1[5-9]\d\d|20\d\d)\b/.exec(b.publish_date ?? "")?.[1] ?? "";
-		const fields: Record<string, string> = {
-			publisher: b.publishers?.[0]?.name ?? "",
-			place: b.publish_places?.[0]?.name ?? "",
-			date: year,
-		};
-		if (item.itemType === "book") {
-			fields.title = title;
-			fields.numPages = b.number_of_pages ? String(b.number_of_pages) : "";
-			return { source: "openlibrary", fields, creators: (b.authors ?? []).map((a) => splitName(a.name)), confidence: 1 };
+		if (!d.isbn) {
+			const year = /\b(1[5-9]\d\d|20\d\d)\b/.exec(item.fields.date ?? "")?.[1];
+			return findBook(env, item.fields.title ?? "", item.creators, year);
 		}
-		fields.bookTitle = title;
-		return { source: "openlibrary", fields, confidence: 1 };
+		const by = `ISBN ${d.isbn}`;
+		if (env.enabledSources?.openlibrary !== false) {
+			const key = `ISBN:${d.isbn}`;
+			const res = await getJSON<Record<string, OpenLibraryBook>>(
+				env,
+				`https://openlibrary.org/api/books?bibkeys=${encodeURIComponent(key)}&format=json&jscmd=data`,
+			).catch(() => ({}) as Record<string, OpenLibraryBook>);
+			const b = res[key];
+			if (b) {
+				const title = [b.title, b.subtitle].filter(Boolean).join(": ");
+				const year = /\b(1[5-9]\d\d|20\d\d)\b/.exec(b.publish_date ?? "")?.[1] ?? "";
+				const fields: Record<string, string> = {
+					publisher: b.publishers?.[0]?.name ?? "",
+					place: b.publish_places?.[0]?.name ?? "",
+					date: year,
+				};
+				if (item.itemType === "book") {
+					fields.title = title;
+					fields.numPages = b.number_of_pages ? String(b.number_of_pages) : "";
+					return { source: "openlibrary", fields, creators: (b.authors ?? []).map((a) => splitName(a.name)), confidence: 1, verifiedBy: by };
+				}
+				fields.bookTitle = title;
+				return { source: "openlibrary", fields, confidence: 1, verifiedBy: by };
+			}
+		}
+		if (env.enabledSources?.nb !== false) {
+			const h = await nbByISBN(env, isbn13(d.isbn)).catch(() => null);
+			if (h) return hitToCandidate(h, item.itemType, by);
+		}
+		if (googleEnabled(env)) {
+			const h = await googleByISBN(env, d.isbn).catch(() => null);
+			if (h) return hitToCandidate(h, item.itemType, by);
+		}
+		return null;
 	},
 };

@@ -29,6 +29,18 @@ import {
 	type UKLegislationRef,
 } from "./citations";
 import type { ItemData } from "./types";
+import { isbnTokens, labelledISBN, validISBN } from "./identifiers";
+
+function firstValidISBN(s: string | undefined): string | null {
+	return isbnTokens(s ?? "").find(validISBN) ?? null;
+}
+
+/** A DOI in notes or the PDF, only when it is labelled or a doi.org link (DOIs of cited works are everywhere) */
+function hintDOI(hints: string | undefined): string | null {
+	if (!hints) return null;
+	const m = /(?:\bdoi\s*:?\s*|doi\.org\/)(10\.\d{4,9}\/[^\s"<>]+)/i.exec(hints.slice(0, 6000));
+	return m ? normalizeDOI(m[1]) : null;
+}
 
 export type Jurisdiction = "uk" | "eu" | "echr" | "no" | "un" | "treaty" | "icj" | "unknown";
 
@@ -90,8 +102,9 @@ export function detect(item: ItemData): Detected {
 		noCase: parseNorwegianCase(legalText),
 		noAct: parseNorwegianAct(all),
 		ukLegislation: parseUKLegislationRef(all),
-		doi: normalizeDOI(f.DOI) ?? normalizeDOI(f.url) ?? normalizeDOI(f.extra),
-		isbn: normalizeISBN(f.ISBN),
+		doi: normalizeDOI(f.DOI) ?? normalizeDOI(f.url) ?? normalizeDOI(f.extra) ?? hintDOI(item.hints),
+		// a valid ISBN from the ISBN field, else one written in Extra, notes or the PDF
+		isbn: firstValidISBN(f.ISBN) ?? labelledISBN(f.extra ?? "") ?? labelledISBN(item.hints ?? ""),
 		unSymbol: parseUNSymbol([f.reportNumber, f.number, f.publicLawNumber, f.billNumber, f.documentNumber, f.title, f.shortTitle, f.extra, decodeURIComponent(f.url ?? "").replace(/^https?:\/\/[^/]+\//, " ")].filter(Boolean).join("\n")),
 		titleCitation: null,
 		unBody: null,

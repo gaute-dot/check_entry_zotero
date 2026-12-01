@@ -1,5 +1,5 @@
 /* global Components, Services, ChromeUtils */
-/* Bootstrap for the OSCOLA Check plugin (Zotero 8 and later). */
+/* Bootstrap for the Meta Checker plugin (Zotero 8 and later). */
 
 var chromeHandle;
 

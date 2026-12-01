@@ -3,7 +3,7 @@ import { convertItem } from "./convert";
 import { detect } from "./detect";
 import { Draft } from "./draft";
 import { applyRules } from "./rules";
-import type { CheckResult, Env, ItemData, SourceId } from "./types";
+import type { Candidate, CheckResult, Env, ItemData, SourceId } from "./types";
 
 /** Minimum confidence for a search hit to be offered at all. */
 const MIN_CONFIDENCE = 0.8;
@@ -35,26 +35,37 @@ export async function checkItem(original: ItemData, env: Env, opts: { online?: b
 	draft.clearIssues();
 
 	if (opts.online !== false) {
-		for (const r of RESOLVERS) {
-			if (env.enabledSources?.[r.id] === false) continue;
-			if (r.fallbackFor && matched.has(r.fallbackFor)) continue;
-			if (!r.applies(item, d)) continue;
-			lookedUp = true;
-			try {
-				const c = await r.resolve(item, d, env);
-				if (!c) {
-					draft.issue("info", "oc-issue-source-no-match", { source: r.id });
-				} else if (c.confidence < MIN_CONFIDENCE) {
-					draft.issue("info", "oc-issue-source-low-confidence", { source: r.id });
-				} else {
-					draft.mergeCandidate(c);
-					matched.add(r.id);
-				}
-			} catch (e) {
+		const enabled = (r: (typeof RESOLVERS)[number]) =>
+			!(r.sources ?? [r.id]).every((id) => (id === "google-books" ? env.enabledSources?.[id] !== true : env.enabledSources?.[id] === false));
+		const handle = (r: (typeof RESOLVERS)[number], outcome: { c?: Candidate | null; error?: unknown }) => {
+			if (outcome.error !== undefined) {
+				const e = outcome.error;
 				const msg = e instanceof Error ? e.message : String(e);
 				draft.issue("info", "oc-issue-source-failed", { source: r.id, error: msg.slice(0, 200) });
+			} else if (!outcome.c) {
+				draft.issue("info", "oc-issue-source-no-match", { source: r.id });
+			} else if (outcome.c.confidence < MIN_CONFIDENCE) {
+				draft.issue("info", "oc-issue-source-low-confidence", { source: r.id });
+			} else {
+				draft.mergeCandidate(outcome.c);
+				matched.add(r.id);
 			}
-		}
+		};
+		const run = (r: (typeof RESOLVERS)[number]) =>
+			r.resolve(item, d, env).then(
+				(c) => ({ c }),
+				(error) => ({ error: error ?? "error" }),
+			);
+		// All applicable sources are asked at the same time; results are merged in priority order
+		const first = RESOLVERS.filter((r) => !r.fallbackFor && enabled(r) && r.applies(item, d));
+		lookedUp = first.length > 0;
+		const outcomes = await Promise.all(first.map(run));
+		first.forEach((r, i) => handle(r, outcomes[i]));
+		// Fallbacks only for sources that found nothing
+		const second = RESOLVERS.filter((r) => r.fallbackFor && !matched.has(r.fallbackFor) && enabled(r) && r.applies(item, d));
+		lookedUp ||= second.length > 0;
+		const outcomes2 = await Promise.all(second.map(run));
+		second.forEach((r, i) => handle(r, outcomes2[i]));
 	}
 
 	// Second pass: also tidy values filled in from online sources

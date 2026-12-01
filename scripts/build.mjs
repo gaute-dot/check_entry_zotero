@@ -24,6 +24,6 @@ await build({ ...common, entryPoints: ["src/zotero/dialog.ts"], outfile: join(ou
 const manifestPath = join(out, "manifest.json");
 writeFileSync(manifestPath, readFileSync(manifestPath, "utf8").replace("__VERSION__", pkg.version));
 
-const xpi = `oscola-check-${pkg.version}.xpi`;
+const xpi = `meta-checker-${pkg.version}.xpi`;
 execFileSync("zip", ["-qr", join("..", xpi), "."], { cwd: out });
 console.log(`Built build/${xpi}`);

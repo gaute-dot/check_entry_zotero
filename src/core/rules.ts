@@ -17,6 +17,7 @@
 import { REPORTERS, norwegianDate, yearOf, type ReportCitation } from "./citations";
 import { detect, type Detected } from "./detect";
 import { Draft } from "./draft";
+import { checkIdentifiers, isbnTokens, validISBN } from "./identifiers";
 import { icjRules, treatyRules, unDocRules } from "./rules-intl";
 import { collapse, tidyCaseName } from "./text";
 
@@ -71,6 +72,14 @@ function generalRules(draft: Draft, d: Detected): void {
 		if (!value || field === "extra" || field === "abstractNote") continue;
 		const tidy = collapse(value);
 		if (tidy !== value) draft.set(field, tidy, "rules", R("oc-reason-whitespace"));
+	}
+
+	// Identifiers: check the ones in the item; move ones found in Extra, notes or the PDF into their field
+	for (const p of checkIdentifiers(draft.original.fields)) draft.issue("warning", p.id, { value: p.value }, p.field);
+	if (draft.isValid("ISBN") && d.isbn) {
+		const cur = draft.get("ISBN");
+		if (!cur.trim()) draft.set("ISBN", d.isbn, "rules", R("oc-reason-isbn-found"));
+		else if (!isbnTokens(cur).some(validISBN)) draft.set("ISBN", d.isbn, "rules", R("oc-reason-isbn-replaced"));
 	}
 
 	if (draft.isValid("DOI")) {

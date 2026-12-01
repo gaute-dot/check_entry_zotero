@@ -17,6 +17,8 @@ export interface ItemData {
 	/** Zotero field name -> value. Missing and "" both mean empty. */
 	fields: Record<string, string>;
 	creators: Creator[];
+	/** Other text belonging to the item (child notes, first pages of its PDF): searched for a DOI or ISBN */
+	hints?: string;
 }
 
 export type Severity = "error" | "warning" | "info";
@@ -51,6 +53,7 @@ export type SourceId =
 	| "hudoc"
 	| "lovdata"
 	| "nb"
+	| "google-books"
 	| "un-digital-library"
 	| "untc"
 	| "icj";
@@ -85,6 +88,8 @@ export interface Candidate {
 	confidence: number;
 	/** Notes for the user (shown as "info" in the review dialog) */
 	notes?: Message[];
+	/** Found by an identifier (DOI, ISBN): differing values in the item are corrected, not just offered */
+	verifiedBy?: string;
 	/** Tick a fetched value that only adds to the user's value (default true) */
 	tickExtensions?: boolean;
 }
@@ -99,7 +104,7 @@ export interface Env {
 	/** Optional e-mail for Crossref's "polite pool". Empty = not sent. */
 	contactEmail?: string;
 	/** Optional API keys, e.g. OpenAlex (free; avoids the shared daily limit) */
-	apiKeys?: { openalex?: string };
+	apiKeys?: { openalex?: string; google?: string };
 	/** Which sources are enabled (all by default) */
 	enabledSources?: Partial<Record<SourceId, boolean>>;
 }

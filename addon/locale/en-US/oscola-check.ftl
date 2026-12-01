@@ -1,10 +1,11 @@
 ## Menu, progress window
 
 oc-menu-check =
-    .label = Check for OSCOLA…
-oc-progress-headline = Checking items for OSCOLA
+    .label = Check metadata…
+oc-progress-headline = Meta Checker
 oc-progress-item = Checking { $current } of { $total }: { $title }
 oc-progress-none = Select one or more regular items (not notes or attachments).
+oc-progress-error = Meta Checker stopped with an error: { $error }
 oc-progress-applied = Updated { $count ->
     [one] 1 item
    *[other] { $count } items
@@ -13,7 +14,7 @@ oc-progress-applied = Updated { $count ->
 ## Review dialog
 
 oc-dialog-window =
-    .title = OSCOLA check
+    .title = Meta Checker
 oc-dialog-intro = Tick the changes to apply. Nothing is changed until you click “Apply selected”. Values fetched online should be checked against the source.
 oc-dialog-apply =
     .label = Apply selected
@@ -55,6 +56,7 @@ oc-source-eur-lex = EUR-Lex
 oc-source-hudoc = HUDOC (ECtHR)
 oc-source-lovdata = Lovdata
 oc-source-nb = Norwegian National Library
+oc-source-google-books = Google Books
 oc-source-un-digital-library = UN Digital Library
 oc-source-untc = UN Treaty Collection
 oc-source-icj = International Court of Justice
@@ -95,6 +97,9 @@ oc-reason-eu-docket = The case number is now in the case name. If it stays in Do
 oc-reason-no-case = Norwegian case { $citation }.
 oc-reason-title-citation = The whole citation was in the Title field; author, title and date go in their own fields.
 oc-reason-un-resolution-title = No title found online; resolutions are cited by number, so this is enough.
+oc-reason-verified-differs = Differs from the record for the item's own { $id } ({ $source }): corrected.
+oc-reason-isbn-found = ISBN found in Extra, a note or the PDF.
+oc-reason-isbn-replaced = The ISBN in the item is not valid; a valid one was found in Extra, a note or the PDF.
 oc-reason-extended = { $source } adds to the current value.
 oc-reason-un-doc-type = UN documents are cited with “UN Doc” and the document symbol.
 oc-reason-un-symbol = The UN document symbol.
@@ -133,7 +138,7 @@ oc-issue-un-no-symbol = No UN document symbol found (e.g. A/HRC/43/52). OSCOLA c
 oc-issue-un-gc-not-listed = General comment/recommendation no. { $number } has no separate UN document. Older ones were published in the committee's annual report or in the compilation HRI/GEN/1/Rev.9. Add that symbol in Report Number.
 oc-issue-un-ambiguous = Several UN documents have this title ({ $symbols }). Add the year in Date, or the document symbol in Report Number, and run the check again.
 oc-issue-un-personal-author = OSCOLA cites UN documents by the issuing body ({ $body }), not by personal authors such as a Special Rapporteur.
-oc-issue-intl-style = For exactly correct OSCOLA output, use the “OSCOLA (international materials)” style (Settings → OSCOLA Check). The standard OSCOLA style prints this item slightly differently.
+oc-issue-intl-style = For exactly correct OSCOLA output, use the “OSCOLA (international materials)” style (Settings → Meta Checker). The standard OSCOLA style prints this item slightly differently.
 oc-issue-treaty-series = No treaty series found (e.g. “1465 UNTS 85” or “ETS 5”).
 oc-issue-treaty-adopted = The adoption date (Date Enacted) is missing.
 oc-issue-treaty-eif = No entry-into-force date. Add a line “event-date: YYYY-MM-DD” to Extra if the treaty is in force.
@@ -159,6 +164,15 @@ oc-issue-basics-guessed-item = Title, author or year was missing; some values we
 oc-issue-ocr-used = The PDF is a scan without text; its first pages were read with text recognition (OCR). Check the values.
 oc-issue-ocr-missing = The PDF is a scan without text. Text recognition needs { $tools }. On a Mac: install Homebrew (brew.sh), then run “brew install tesseract poppler” in Terminal, and check again.
 oc-issue-ocr-failed = Text recognition (OCR) of the scan failed: { $error }
+oc-issue-isbn-invalid = The ISBN “{ $value }” is not valid (wrong length or check digit).
+oc-issue-issn-invalid = The ISSN “{ $value }” is not valid (wrong check digit).
+oc-issue-doi-invalid = The DOI “{ $value }” is not a valid DOI (it should look like 10.1234/abc).
+oc-issue-id-mismatch = The record for { $id } is a different work (“{ $title }”). The identifier in the item is probably wrong; nothing was copied from that record.
+oc-issue-verified-differences = { $count ->
+    [one] 1 field differs
+   *[other] { $count } fields differ
+} from the record for { $id } ({ $source }) and will be corrected. Check them before applying.
+oc-issue-check-failed = The check failed for this item: { $error }
 oc-issue-file-no-text = No text could be read from the file. It may be a scan without text recognition (OCR).
 oc-issue-file-not-identified = The file could not be identified. The proposed item is built from the first lines of the text and nothing is ticked: check and tick what is correct, or add the item by hand.
 
@@ -211,3 +225,7 @@ oc-prefs-ocr-tesseract =
     .value = Path to tesseract (empty = find automatically):
 oc-prefs-ocr-pdftoppm =
     .value = Path to pdftoppm (empty = find automatically):
+oc-prefs-source-google-books =
+    .label = Google Books (off by default: sends titles and ISBNs to Google)
+oc-prefs-google-key =
+    .value = Google Books API key (optional; avoids Google's shared daily limit):

@@ -94,7 +94,7 @@ describe("UN documents (rules)", () => {
 	});
 
 	it("a UN publication with an ISBN stays a book", async () => {
-		const r = await rulesOnly(item("book", { title: "Yearbook of the International Law Commission 2001 A/CN.4/SER.A/2001", ISBN: "9789211336096", publisher: "UN", date: "2007" }));
+		const r = await rulesOnly(item("book", { title: "Yearbook of the International Law Commission 2001 A/CN.4/SER.A/2001", ISBN: "9789211336092", publisher: "UN", date: "2007" }));
 		expect(r.by.itemType).toBeUndefined();
 	});
 });

@@ -37,10 +37,18 @@ describe("Crossref / OpenAlex", () => {
 		expect(other.issues.map((i) => i.message.id)).toContain("oc-issue-source-low-confidence");
 	});
 
-	it("an existing different value is offered unticked", async () => {
+	it("a value that differs from the record for the item's own DOI is corrected (ticked)", async () => {
 		const env = fakeEnv({ "api.crossref.org/works/": fixture("crossref-work.json") });
-		const res = await checkItem(item("journalArticle", { title: "x", DOI: "10.1093/ojls/gqi001", volume: "26" }), env);
-		expect(byField(res).volume).toMatchObject({ suggested: "25", preselect: false });
+		const res = await checkItem(item("journalArticle", { title: "The rule of law and its virtue", DOI: "10.1093/ojls/gqi001", volume: "26" }), env);
+		expect(byField(res).volume).toMatchObject({ suggested: "25", preselect: true, reason: { id: "oc-reason-verified-differs" } });
+		expect(res.issues.map((i) => i.message.id)).toContain("oc-issue-verified-differences");
+	});
+
+	it("a DOI that belongs to another work is flagged, and nothing is copied", async () => {
+		const env = fakeEnv({ "api.crossref.org/works/": fixture("crossref-work.json") });
+		const res = await checkItem(item("journalArticle", { title: "Climate litigation in Norway", DOI: "10.1093/ojls/gqi001" }), env);
+		expect(res.issues.find((i) => i.message.id === "oc-issue-id-mismatch")?.message.args).toMatchObject({ id: "DOI 10.1093/ojls/gqi001" });
+		expect(byField(res).publicationTitle).toBeUndefined();
 	});
 
 	it("falls back to OpenAlex when Crossref fails, and reports the failure", async () => {

@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "OSCOLA Check",
+  "name": "Meta Checker",
   "version": "__VERSION__",
-  "description": "Checks items against OSCOLA requirements and suggests missing metadata from Crossref, Open Library, legislation.gov.uk, Find Case Law, EUR-Lex, HUDOC and Lovdata.",
+  "description": "Checks and completes item metadata (title, authors, year, identifiers) from online sources and makes legal citations correct for OSCOLA.",
   "author": "check_entry_zotero contributors",
   "homepage_url": "https://github.com/gaute-dot/check_entry_zotero",
   "icons": {

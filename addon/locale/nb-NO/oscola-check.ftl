@@ -1,10 +1,11 @@
 ## Meny, fremdriftsvindu
 
 oc-menu-check =
-    .label = Kontroller for OSCOLA …
-oc-progress-headline = Kontrollerer elementer for OSCOLA
+    .label = Kontroller metadata …
+oc-progress-headline = Meta Checker
 oc-progress-item = Kontrollerer { $current } av { $total }: { $title }
 oc-progress-none = Velg ett eller flere vanlige elementer (ikke notater eller vedlegg).
+oc-progress-error = Meta Checker stoppet med en feil: { $error }
 oc-progress-applied = Oppdaterte { $count ->
     [one] 1 element
    *[other] { $count } elementer
@@ -13,7 +14,7 @@ oc-progress-applied = Oppdaterte { $count ->
 ## Gjennomgangsvindu
 
 oc-dialog-window =
-    .title = OSCOLA-kontroll
+    .title = Meta Checker
 oc-dialog-intro = Kryss av endringene som skal tas i bruk. Ingenting endres før du klikker «Bruk valgte». Verdier hentet på nett bør kontrolleres mot kilden.
 oc-dialog-apply =
     .label = Bruk valgte
@@ -55,6 +56,7 @@ oc-source-eur-lex = EUR-Lex
 oc-source-hudoc = HUDOC (EMD)
 oc-source-lovdata = Lovdata
 oc-source-nb = Nasjonalbiblioteket
+oc-source-google-books = Google Books
 oc-source-un-digital-library = FNs digitale bibliotek (UN Digital Library)
 oc-source-untc = FNs traktatsamling (UN Treaty Collection)
 oc-source-icj = Den internasjonale domstolen (ICJ)
@@ -95,6 +97,9 @@ oc-reason-eu-docket = Saksnummeret står nå i saksnavnet. Blir det stående i S
 oc-reason-no-case = Norsk avgjørelse { $citation }.
 oc-reason-title-citation = Hele referansen stod i Tittel-feltet; forfatter, tittel og dato skal i egne felt.
 oc-reason-un-resolution-title = Fant ingen tittel på nett; resolusjoner siteres med nummer, så dette er nok.
+oc-reason-verified-differs = Avviker fra posten for elementets egen { $id } ({ $source }): rettet.
+oc-reason-isbn-found = ISBN funnet i Ekstra, et notat eller PDF-en.
+oc-reason-isbn-replaced = ISBN-en i elementet er ikke gyldig; en gyldig ble funnet i Ekstra, et notat eller PDF-en.
 oc-reason-extended = { $source } utvider den nåværende verdien.
 oc-reason-un-doc-type = FN-dokumenter siteres med «UN Doc» og dokumentsymbolet.
 oc-reason-un-symbol = FN-dokumentets symbol.
@@ -133,7 +138,7 @@ oc-issue-un-no-symbol = Fant ikke FN-dokumentsymbol (f.eks. A/HRC/43/52). OSCOLA
 oc-issue-un-gc-not-listed = Generell kommentar/anbefaling nr. { $number } har ikke et eget FN-dokument. Eldre kommentarer ble publisert i komiteens årsrapport eller i samlingen HRI/GEN/1/Rev.9. Legg det symbolet inn i Report Number.
 oc-issue-un-ambiguous = Flere FN-dokumenter har denne tittelen ({ $symbols }). Legg inn året i Dato, eller dokumentsymbolet i Report Number, og kjør kontrollen på nytt.
 oc-issue-un-personal-author = OSCOLA siterer FN-dokumenter med organet som utgav dem ({ $body }), ikke med personlige forfattere som en spesialrapportør.
-oc-issue-intl-style = For helt riktig OSCOLA-format, bruk stilen «OSCOLA (international materials)» (Innstillinger → OSCOLA Check). Den vanlige OSCOLA-stilen skriver dette elementet litt annerledes.
+oc-issue-intl-style = For helt riktig OSCOLA-format, bruk stilen «OSCOLA (international materials)» (Innstillinger → Meta Checker). Den vanlige OSCOLA-stilen skriver dette elementet litt annerledes.
 oc-issue-treaty-series = Fant ingen traktatsamlingsreferanse (f.eks. «1465 UNTS 85» eller «ETS 5»).
 oc-issue-treaty-adopted = Vedtaksdatoen (Date Enacted) mangler.
 oc-issue-treaty-eif = Ingen ikrafttredelsesdato. Legg til en linje «event-date: ÅÅÅÅ-MM-DD» i Ekstra hvis traktaten er i kraft.
@@ -159,6 +164,15 @@ oc-issue-basics-guessed-item = Tittel, forfatter eller år manglet; noen verdier
 oc-issue-ocr-used = PDF-en er en skanning uten tekst; de første sidene ble lest med tekstgjenkjenning (OCR). Kontroller verdiene.
 oc-issue-ocr-missing = PDF-en er en skanning uten tekst. Tekstgjenkjenning krever { $tools }. På Mac: installer Homebrew (brew.sh), kjør «brew install tesseract poppler» i Terminal, og kontroller på nytt.
 oc-issue-ocr-failed = Tekstgjenkjenning (OCR) av skanningen mislyktes: { $error }
+oc-issue-isbn-invalid = ISBN-en «{ $value }» er ikke gyldig (feil lengde eller kontrollsiffer).
+oc-issue-issn-invalid = ISSN-en «{ $value }» er ikke gyldig (feil kontrollsiffer).
+oc-issue-doi-invalid = DOI-en «{ $value }» er ikke en gyldig DOI (skal se ut som 10.1234/abc).
+oc-issue-id-mismatch = Posten for { $id } er et annet verk («{ $title }»). Identifikatoren i elementet er trolig feil; ingenting er kopiert fra den posten.
+oc-issue-verified-differences = { $count ->
+    [one] 1 felt avviker
+   *[other] { $count } felt avviker
+} fra posten for { $id } ({ $source }) og blir rettet. Kontroller før du tar dem i bruk.
+oc-issue-check-failed = Kontrollen mislyktes for dette elementet: { $error }
 oc-issue-file-no-text = Ingen tekst kunne leses fra filen. Den kan være en skanning uten tekstgjenkjenning (OCR).
 oc-issue-file-not-identified = Filen kunne ikke identifiseres. Det foreslåtte elementet er bygd fra de første linjene i teksten, og ingenting er avkrysset: kontroller og kryss av det som stemmer, eller legg inn elementet manuelt.
 
@@ -211,3 +225,7 @@ oc-prefs-ocr-tesseract =
     .value = Sti til tesseract (tomt = finn automatisk):
 oc-prefs-ocr-pdftoppm =
     .value = Sti til pdftoppm (tomt = finn automatisk):
+oc-prefs-source-google-books =
+    .label = Google Books (av som standard: sender titler og ISBN til Google)
+oc-prefs-google-key =
+    .value = Google Books API-nøkkel (valgfritt; unngår Googles felles døgngrense):

@@ -8,7 +8,7 @@
 import { checkItem } from "../core/check";
 import type { Creator, Env, ItemData, Message, SourceId, Suggestion } from "../core/types";
 import { ensureBasics } from "../core/basics";
-import { createParent, isStandaloneFile, itemText, proposeForFile } from "./files";
+import { createParent, fileText, isStandaloneFile, itemText, proposeForFile } from "./files";
 import type { DialogIO, DialogItem, ShownMessage, ShownSuggestion } from "./shared";
 
 declare const Zotero: any;
@@ -16,6 +16,7 @@ declare const Zotero: any;
 const PREF = "extensions.oscola-check.";
 const MENU_ID = "oscola-check-item-menu";
 const SOURCES: SourceId[] = ["crossref", "openalex", "openlibrary", "legislation-gov-uk", "find-case-law", "eur-lex", "hudoc", "lovdata", "un-digital-library", "untc", "icj", "nb"];
+// ("google-books" is opt-in and read separately)
 
 let pluginID = "";
 let rootURI = "";
@@ -51,7 +52,14 @@ export async function startup(data: { id: string; rootURI: string }): Promise<vo
 					ctx.setVisible(!!ctx.items?.some((i: any) => i.isRegularItem() || isStandaloneFile(i)));
 				},
 				onCommand: (_ev: Event, ctx: any) => {
-					run(ctx.items ?? []).catch((e) => Zotero.logError(e));
+					run(ctx.items ?? []).catch((e) => {
+						Zotero.logError(e);
+						const w = new Zotero.ProgressWindow();
+						w.changeHeadline(t("oc-progress-headline"));
+						w.addDescription(t("oc-progress-error", { error: String(e?.message ?? e).slice(0, 300) }));
+						w.show();
+						w.startCloseTimer(10000);
+					});
 				},
 			},
 		],
@@ -79,12 +87,30 @@ export function shutdown(): void {
 	for (const win of Zotero.getMainWindows()) onMainWindowUnload(win);
 }
 
+/** Text of the item's notes, and of its PDF if the item has no DOI or ISBN: searched for identifiers */
+async function itemHints(item: any, data: ItemData): Promise<string> {
+	const parts: string[] = [];
+	try {
+		for (const id of item.getNotes?.() ?? []) {
+			const note = Zotero.Items.get(id);
+			parts.push(String(note?.getNote?.() ?? "").replace(/<[^>]+>/g, " "));
+		}
+		if (!data.fields.DOI && !data.fields.ISBN) {
+			const att = await item.getBestAttachment?.();
+			if (att?.isPDFAttachment?.()) parts.push(await fileText(att, 2));
+		}
+	} catch (e) {
+		Zotero.debug("Meta Checker: could not read notes/PDF: " + e);
+	}
+	return parts.join("\n").slice(0, 20000);
+}
+
 /**
  * Install the adjusted OSCOLA style shipped with the plugin. Zotero shows
  * its usual confirmation dialog first.
  */
 export async function installStyle(): Promise<void> {
-	await Zotero.Styles.install({ url: rootURI + "content/styles/oscola-international.csl" }, "OSCOLA Check", false);
+	await Zotero.Styles.install({ url: rootURI + "content/styles/oscola-international.csl" }, "Meta Checker", false);
 }
 
 // ---------------------------------------------------------------- environment for the core
@@ -92,22 +118,34 @@ export async function installStyle(): Promise<void> {
 function makeEnv(): Env {
 	const enabledSources: Partial<Record<SourceId, boolean>> = {};
 	for (const s of SOURCES) enabledSources[s] = Zotero.Prefs.get(PREF + "source." + s, true) !== false;
+	// Google Books is opt-in
+	enabledSources["google-books"] = Zotero.Prefs.get(PREF + "source.google-books", true) === true;
+	// One run asks the same URL only once
+	const cache = new Map<string, Promise<string>>();
 	return {
-		async fetchText(url, opts) {
-			const xhr = await Zotero.HTTP.request("GET", url, {
-				headers: { Accept: opts?.accept ?? "*/*", ...(opts?.headers ?? {}) },
-				responseType: "text",
-				timeout: 20000,
-				errorDelayMax: 0,
-			});
-			return xhr.responseText as string;
+		fetchText(url, opts) {
+			const key = (opts?.accept ?? "") + " " + url;
+			if (!cache.has(key)) {
+				const p = Zotero.HTTP.request("GET", url, {
+					headers: { Accept: opts?.accept ?? "*/*", ...(opts?.headers ?? {}) },
+					responseType: "text",
+					timeout: 15000,
+					errorDelayMax: 0,
+				}).then((xhr: any) => xhr.responseText as string);
+				p.catch(() => cache.delete(key));
+				cache.set(key, p);
+			}
+			return cache.get(key)!;
 		},
 		parseXML(text) {
 			const win = Zotero.getMainWindow();
 			return new win.DOMParser().parseFromString(text, "application/xml");
 		},
 		contactEmail: String(Zotero.Prefs.get(PREF + "contactEmail", true) ?? "").trim(),
-		apiKeys: { openalex: String(Zotero.Prefs.get(PREF + "openalexKey", true) ?? "").trim() },
+		apiKeys: {
+			openalex: String(Zotero.Prefs.get(PREF + "openalexKey", true) ?? "").trim(),
+			google: String(Zotero.Prefs.get(PREF + "googleKey", true) ?? "").trim(),
+		},
 		enabledSources,
 	};
 }
@@ -219,50 +257,68 @@ async function run(selected: any[]): Promise<void> {
 	progress.show();
 
 	const env = makeEnv();
-	const results: DialogItem[] = [];
 	const total = items.length + files.length;
-	for (let i = 0; i < items.length; i++) {
-		const item = items[i];
+	let done = 0;
+	const tick = (label: string) => {
+		done++;
+		line.setText(t("oc-progress-item", { current: done, total, title: label }));
+		line.setProgress(Math.round((done / total) * 100));
+	};
+	line.setText(t("oc-progress-item", { current: 0, total, title: "" }));
+
+	const checkOne = async (item: any): Promise<DialogItem> => {
 		const data = toItemData(item);
 		const title = item.getDisplayTitle();
-		line.setText(t("oc-progress-item", { current: i + 1, total, title }));
-		line.setProgress(Math.round((i / total) * 100));
 		let res;
 		try {
+			data.hints = await itemHints(item, data);
 			res = await checkItem(data, env);
 			// title, author and year are the minimum: widen the search if any is still missing
 			res = await ensureBasics(data, res, env, () => itemText(item));
-		} catch (e) {
+		} catch (e: any) {
 			Zotero.logError(e);
-			res = { issues: [{ severity: "error" as const, message: { id: "oc-issue-source-failed", args: { source: "rules", error: String(e) } } }], suggestions: [] };
+			res = { issues: [{ severity: "error" as const, message: { id: "oc-issue-check-failed", args: { error: String(e?.message ?? e).slice(0, 200) } } }], suggestions: [] };
 		}
-		results.push({
+		tick(title);
+		return {
 			itemID: item.id,
 			title,
 			itemTypeLabel: typeLabel(data.itemType),
 			issues: res.issues.map((i) => ({ severity: i.severity, fieldLabel: i.field ? fieldLabel(i.field, data.itemType) : "", message: show(i.message, data.itemType) })),
 			suggestions: shownSuggestions(res.suggestions, data.itemType),
-		});
-	}
-	for (let i = 0; i < files.length; i++) {
-		const att = files[i];
+		};
+	};
+	const proposeOne = async (att: any): Promise<DialogItem> => {
 		const name = att.attachmentFilename || att.getDisplayTitle();
-		line.setText(t("oc-progress-file", { current: items.length + i + 1, total, file: name }));
-		line.setProgress(Math.round(((items.length + i) / total) * 100));
 		try {
 			const p = await proposeForFile(att, env);
-			results.push({
+			return {
 				itemID: att.id,
 				title: name,
 				itemTypeLabel: "",
 				newForFile: name,
 				issues: p.issues.map((x) => ({ severity: x.severity, fieldLabel: x.field ? fieldLabel(x.field, p.itemType) : "", message: show(x.message, p.itemType) })),
 				suggestions: shownSuggestions(p.rows, p.itemType),
-			});
-		} catch (e) {
+			};
+		} catch (e: any) {
 			Zotero.logError(e);
+			return { itemID: att.id, title: name, itemTypeLabel: "", newForFile: name, issues: [{ severity: "error", fieldLabel: "", message: { id: "oc-issue-check-failed", args: { error: String(e?.message ?? e).slice(0, 200) } } }], suggestions: [] };
+		} finally {
+			tick(name);
 		}
-	}
+	};
+	// A few items at a time: faster, without flooding the sources
+	const jobs: (() => Promise<DialogItem>)[] = [...items.map((i) => () => checkOne(i)), ...files.map((f) => () => proposeOne(f))];
+	const results: DialogItem[] = new Array(jobs.length);
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: Math.min(3, jobs.length) }, async () => {
+			while (next < jobs.length) {
+				const i = next++;
+				results[i] = await jobs[i]();
+			}
+		}),
+	);
 	line.setProgress(100);
 	progress.close();
 

@@ -99,7 +99,7 @@ export async function fileText(att: any, pages = 3): Promise<string> {
 		}
 		return (await att.attachmentText) ?? "";
 	} catch (e) {
-		Zotero.debug("OSCOLA Check: could not read file text: " + e);
+		Zotero.debug("Meta Checker: could not read file text: " + e);
 		return "";
 	}
 }
@@ -124,7 +124,7 @@ async function zoteroRecognize(att: any): Promise<ItemData | null> {
 		});
 		res = JSON.parse(req.responseText);
 	} catch (e) {
-		Zotero.debug("OSCOLA Check: Zotero recognizer failed: " + e);
+		Zotero.debug("Meta Checker: Zotero recognizer failed: " + e);
 		return null;
 	}
 	if (!res) return null;
@@ -145,7 +145,7 @@ async function zoteroRecognize(att: any): Promise<ItemData | null> {
 		const items = await translate.translate({ libraryID: false, saveAttachments: false });
 		return items?.length ? fromTranslatorJSON(items[0]) : null;
 	} catch (e) {
-		Zotero.debug("OSCOLA Check: translation failed: " + e);
+		Zotero.debug("Meta Checker: translation failed: " + e);
 		return null;
 	}
 }
@@ -239,7 +239,7 @@ export async function createParent(attachmentID: number, rows: Suggestion[]): Pr
 			}
 		}
 	} catch (e) {
-		Zotero.debug("OSCOLA Check: could not rename file: " + e);
+		Zotero.debug("Meta Checker: could not rename file: " + e);
 	}
 	return true;
 }
