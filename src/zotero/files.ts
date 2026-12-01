@@ -14,7 +14,7 @@ import { looksLikeScan, ocrPDF, type OcrHost, type OcrResult } from "../ocr";
 declare const Zotero: any;
 declare const ZOTERO_CONFIG: any;
 
-const PREF = "extensions.oscola-check.";
+import { PREF } from "./prefs";
 
 /** Zotero's file system and process functions, for the OCR module */
 function zoteroHost(): OcrHost {
@@ -33,7 +33,7 @@ function zoteroHost(): OcrHost {
 			await Zotero.Utilities.Internal.exec(cmd, args);
 		},
 		tempDir: async () => {
-			const dir = Path.join(Zotero.getTempDirectory().path, `oscola-ocr-${Date.now()}`);
+			const dir = Path.join(Zotero.getTempDirectory().path, `meta-checker-ocr-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
 			await IO.makeDirectory(dir);
 			return dir;
 		},
@@ -44,8 +44,12 @@ function zoteroHost(): OcrHost {
 	};
 }
 
-/** OCR results per attachment, so a scan is only recognised once per check */
+/** OCR results per attachment, so a scan is only recognised once per check (cleared at the start of each check) */
 const ocrCache = new Map<number, Promise<OcrResult>>();
+
+export function clearOcrCache(): void {
+	ocrCache.clear();
+}
 
 /**
  * Text of a file. For a PDF that is a scan without text, the text is
@@ -59,6 +63,8 @@ export async function readText(att: any, pages = 3): Promise<{ text: string; iss
 	}
 	if (!ocrCache.has(att.id)) {
 		const path = await att.getFilePathAsync();
+		// e.g. a file that has not been synced to this computer
+		if (!path) return { text, issues: [{ severity: "warning", message: { id: "oc-issue-ocr-failed", args: { error: "the file is not available on this computer" } } }] };
 		ocrCache.set(
 			att.id,
 			ocrPDF(zoteroHost(), path, {
@@ -71,7 +77,6 @@ export async function readText(att: any, pages = 3): Promise<{ text: string; iss
 	}
 	const r = await ocrCache.get(att.id)!;
 	if (r.ok) return { text: r.text, issues: [{ severity: "info", message: { id: "oc-issue-ocr-used" } }] };
-	ocrCache.delete(att.id);
 	if (r.reason === "missing-tools") return { text, issues: [{ severity: "warning", message: { id: "oc-issue-ocr-missing", args: { tools: r.detail ?? "" } } }] };
 	return { text, issues: [{ severity: "warning", message: { id: "oc-issue-ocr-failed", args: { error: (r.detail ?? "").slice(0, 200) } } }] };
 }
@@ -106,7 +111,8 @@ export async function fileText(att: any, pages = 3): Promise<string> {
 
 /** Zotero's own document recognizer, as used by "Retrieve Metadata for PDF", without saving. */
 async function zoteroRecognize(att: any): Promise<ItemData | null> {
-	if (!att.isPDFAttachment()) return null;
+	// sends the first pages' text to Zotero's own service, like "Retrieve Metadata for PDF"; can be switched off
+	if (!att.isPDFAttachment() || Zotero.Prefs.get(PREF + "zoteroRecognizer", true) === false) return null;
 	let res: any;
 	try {
 		const json = await Zotero.PDFWorker.getRecognizerData(att.id, true);

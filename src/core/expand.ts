@@ -7,6 +7,7 @@
 import { detect } from "./detect";
 import { fieldForBase } from "./schema";
 import { guessMeta } from "./textmeta";
+import { GENERIC_TYPES } from "./constants";
 import { convertItem } from "./convert";
 import type { Candidate, Env, ItemData, SourceId, Suggestion } from "./types";
 import { findBook } from "../resolvers/catalogues";
@@ -80,7 +81,7 @@ export async function expandSearch(base: ItemData, moreText: string, env: Env): 
 	// 2. Search online by title (and author)
 	missing = missingBasics(item);
 	const title = item.fields[tf()];
-	const generic = ["document", "webpage", "manuscript"].includes(item.itemType);
+	const generic = GENERIC_TYPES.includes(item.itemType);
 	// also when values were only guessed from the text: confirm them in a catalogue if possible
 	if ((missing.length || generic || Object.values(sources).includes("file")) && title) {
 		let best: { c: Candidate; type: string } | null = null;

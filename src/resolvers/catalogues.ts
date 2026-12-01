@@ -94,16 +94,18 @@ function googleHit(v: any): CatalogueHit {
 	};
 }
 
-const googleKey = (env: Env) => (env.apiKeys?.google ? `&key=${encodeURIComponent(env.apiKeys.google)}` : "");
+/** API keys go in a header, so they do not end up in Zotero's debug log with the URL */
+const googleHeaders = (env: Env) => (env.apiKeys?.google ? { "X-Goog-Api-Key": env.apiKeys.google } : undefined);
+export const openAlexHeaders = (env: Env) => (env.apiKeys?.openalex ? { Authorization: `Bearer ${env.apiKeys.openalex}` } : undefined);
 
 export async function googleBooksHits(env: Env, title: string, author?: string): Promise<CatalogueHit[]> {
 	const q = `intitle:"${short(title).replace(/"/g, "")}"` + (author ? `+inauthor:"${author.replace(/"/g, "")}"` : "");
-	const res = await getJSON<any>(env, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=10&printType=books${googleKey(env)}`);
+	const res = await getJSON<any>(env, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=10&printType=books`, "application/json", googleHeaders(env));
 	return (res.items ?? []).map((it: any) => googleHit(it.volumeInfo ?? {}));
 }
 
 export async function googleByISBN(env: Env, isbn: string): Promise<CatalogueHit | null> {
-	const res = await getJSON<any>(env, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`isbn:${isbn}`)}${googleKey(env)}`);
+	const res = await getJSON<any>(env, `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(`isbn:${isbn}`)}`, "application/json", googleHeaders(env));
 	const v = res.items?.[0]?.volumeInfo;
 	return v ? googleHit(v) : null;
 }
@@ -112,10 +114,11 @@ export async function googleByISBN(env: Env, isbn: string): Promise<CatalogueHit
 export const googleEnabled = (env: Env) => env.enabledSources?.["google-books"] === true;
 
 export async function openAlexBookHits(env: Env, title: string): Promise<CatalogueHit[]> {
-	const key = env.apiKeys?.openalex ? `&api_key=${encodeURIComponent(env.apiKeys.openalex)}` : "";
 	const res = await getJSON<any>(
 		env,
-		`https://api.openalex.org/works?search=${encodeURIComponent(short(title))}&filter=type:book&per-page=10&select=display_name,publication_year,authorships${key}`,
+		`https://api.openalex.org/works?search=${encodeURIComponent(short(title))}&filter=type:book&per-page=10&select=display_name,publication_year,authorships`,
+		"application/json",
+		openAlexHeaders(env),
 	);
 	return (res.results ?? []).map((w: any) => ({
 		source: "openalex" as const,
@@ -169,7 +172,7 @@ export async function findBook(env: Env, title: string, creators: Creator[], yea
 	}
 	chosen.sort((x, y) => y.score - x.score);
 	const best = chosen[0];
-	// the fullest form of the name (e.g. "Herbert Lionel Adolphus Hart" over "H.L.A. Hart" is not wanted; prefer initials as printed)
+	// names from the first record that gives every author a first name or initials, else from the best match
 	const names = chosen.map((h) => h.creators).find((c) => c.every((x) => x.firstName)) ?? best.creators;
 	// Year and publisher from the same record, so they belong to the same edition. Catalogue places
 	// mix editions (and OSCOLA does not print the place), so no place is suggested.

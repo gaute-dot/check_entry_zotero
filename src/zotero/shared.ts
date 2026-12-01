@@ -11,6 +11,8 @@ export interface ShownSuggestion extends Suggestion {
 	suggestedLabel: string;
 	sourceLabel: string;
 	shownReason: ShownMessage;
+	/** Only applies together with the item-type row (a field of the new type, or a new item's field) */
+	needsType?: boolean;
 }
 
 export interface DialogItem {

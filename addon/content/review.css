@@ -31,6 +31,7 @@ td.why { width: 30%; }
 td.why .source, td.why .note { color: var(--oc-muted); font-size: 0.9em; margin-top: 2px; }
 tr { cursor: default; }
 tr.unticked td.value:nth-of-type(4) { font-style: italic; }
+tr.disabled td { opacity: 0.45; }
 .empty { color: var(--oc-muted); font-style: italic; }
 p.note { color: var(--oc-muted); margin: 0 0 8px; }
 p.none { color: var(--oc-muted); margin: 4px 0; }

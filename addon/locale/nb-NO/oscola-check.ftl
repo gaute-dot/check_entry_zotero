@@ -4,12 +4,16 @@ oc-menu-check =
     .label = Kontroller metadata …
 oc-progress-headline = Meta Checker
 oc-progress-item = Kontrollerer { $current } av { $total }: { $title }
-oc-progress-none = Velg ett eller flere vanlige elementer (ikke notater eller vedlegg).
+oc-progress-none = Velg ett eller flere elementer, eller filer som ikke har noe element ennå (ikke notater).
 oc-progress-error = Meta Checker stoppet med en feil: { $error }
 oc-progress-applied = Oppdaterte { $count ->
     [one] 1 element
    *[other] { $count } elementer
 }.
+oc-progress-apply-failed = { $count ->
+    [one] 1 element kunne ikke oppdateres
+   *[other] { $count } elementer kunne ikke oppdateres
+}: { $items }
 
 ## Gjennomgangsvindu
 
@@ -229,3 +233,5 @@ oc-prefs-source-google-books =
     .label = Google Books (av som standard: sender titler og ISBN til Google)
 oc-prefs-google-key =
     .value = Google Books API-nøkkel (valgfritt; unngår Googles felles døgngrense):
+oc-prefs-zotero-recognizer =
+    .label = For filer uten element: bruk Zoteros egen gjenkjenningstjeneste først (sender teksten på de første sidene til Zotero, som «Hent metadata for PDF»)

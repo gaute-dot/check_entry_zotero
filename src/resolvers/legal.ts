@@ -8,9 +8,8 @@
  * the review dialog rather than stopping the check.
  */
 import { findCaseLawPath, norwegianDate, parseNeutralCitation } from "../core/citations";
-import type { Detected } from "../core/detect";
 import { collapse, similarity, tidyCaseName } from "../core/text";
-import type { Candidate, Env, ItemData } from "../core/types";
+import type { Candidate, Env } from "../core/types";
 import type { Resolver } from "./index";
 import { byLocalName, firstByLocalName, getJSON, getXML, textOf } from "./util";
 
@@ -232,7 +231,7 @@ export function parseHudocDate(s: string | undefined): string {
 export const hudoc: Resolver = {
 	id: "hudoc",
 	applies: (item, d) => item.itemType === "case" && d.jurisdiction === "echr" && !!d.echrAppNo,
-	async resolve(item, d, env) {
+	async resolve(_item, d, env) {
 		const query = `contentsitename:ECHR AND (appno:"${d.echrAppNo}") AND (documentcollectionid2:"JUDGMENTS" OR documentcollectionid2:"DECISIONS")`;
 		const url =
 			"https://hudoc.echr.coe.int/app/query/results?query=" +
@@ -288,7 +287,7 @@ export function parseLovdataPage(html: string): { title: string; meta: Record<st
 export const lovdata: Resolver = {
 	id: "lovdata",
 	applies: (item, d) => item.itemType === "statute" && !!d.noAct,
-	async resolve(item, d, env) {
+	async resolve(_item, d, env) {
 		const act = d.noAct!;
 		const path = `${act.kind}/${act.date}-${act.number}`;
 		const html = await env.fetchText(`https://lovdata.no/dokument/${act.kind === "lov" ? "NL" : "SF"}/${path}`, {

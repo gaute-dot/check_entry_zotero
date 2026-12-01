@@ -8,12 +8,14 @@
 import { checkItem } from "../core/check";
 import type { Creator, Env, ItemData, Message, SourceId, Suggestion } from "../core/types";
 import { ensureBasics } from "../core/basics";
-import { createParent, fileText, isStandaloneFile, itemText, proposeForFile } from "./files";
+import { isValidField } from "../core/schema";
+import { LEGAL_TYPES } from "../core/constants";
+import { clearOcrCache, createParent, fileText, isStandaloneFile, itemText, proposeForFile } from "./files";
 import type { DialogIO, DialogItem, ShownMessage, ShownSuggestion } from "./shared";
 
 declare const Zotero: any;
 
-const PREF = "extensions.oscola-check.";
+import { PREF } from "./prefs";
 const MENU_ID = "oscola-check-item-menu";
 const SOURCES: SourceId[] = ["crossref", "openalex", "openlibrary", "legislation-gov-uk", "find-case-law", "eur-lex", "hudoc", "lovdata", "un-digital-library", "untc", "icj", "nb"];
 // ("google-books" is opt-in and read separately)
@@ -95,7 +97,9 @@ async function itemHints(item: any, data: ItemData): Promise<string> {
 			const note = Zotero.Items.get(id);
 			parts.push(String(note?.getNote?.() ?? "").replace(/<[^>]+>/g, " "));
 		}
-		if (!data.fields.DOI && !data.fields.ISBN) {
+		// legal material is never identified by DOI or ISBN: don't spend time reading its PDF
+		const legal = LEGAL_TYPES.includes(data.itemType) || data.fields.reportType === "UN Doc";
+		if (!legal && !data.fields.DOI && !data.fields.ISBN) {
 			const att = await item.getBestAttachment?.();
 			if (att?.isPDFAttachment?.()) parts.push(await fileText(att, 2));
 		}
@@ -231,8 +235,10 @@ function show(m: Message, itemType: string): ShownMessage {
 	return { id: m.id, args };
 }
 
-function shownSuggestions(list: Suggestion[], itemType: string): ShownSuggestion[] {
+function shownSuggestions(list: Suggestion[], itemType: string, newItem = false): ShownSuggestion[] {
+	const typeChange = list.some((s) => s.field === "itemType");
 	return list.map((s) => ({
+		needsType: s.field !== "itemType" && typeChange && (newItem || (s.field !== "creators" && !isValidField(itemType, s.field))),
 		...s,
 		fieldLabel: fieldLabel(s.field, itemType),
 		current: s.field === "itemType" ? (s.current ? typeLabel(s.current) : "") : s.current,
@@ -257,6 +263,7 @@ async function run(selected: any[]): Promise<void> {
 	progress.show();
 
 	const env = makeEnv();
+	clearOcrCache();
 	const total = items.length + files.length;
 	let done = 0;
 	const tick = (label: string) => {
@@ -298,7 +305,7 @@ async function run(selected: any[]): Promise<void> {
 				itemTypeLabel: "",
 				newForFile: name,
 				issues: p.issues.map((x) => ({ severity: x.severity, fieldLabel: x.field ? fieldLabel(x.field, p.itemType) : "", message: show(x.message, p.itemType) })),
-				suggestions: shownSuggestions(p.rows, p.itemType),
+				suggestions: shownSuggestions(p.rows, p.itemType, true),
 			};
 		} catch (e: any) {
 			Zotero.logError(e);
@@ -326,21 +333,30 @@ async function run(selected: any[]): Promise<void> {
 		items: results,
 		apply: async (selection) => {
 			let count = 0;
+			const failed: string[] = [];
 			const newFor = new Set(results.filter((r) => r.newForFile).map((r) => r.itemID));
+			// each item on its own: one failure does not stop the others
 			for (const { itemID, suggestions } of selection) {
 				if (!suggestions.length) continue;
-				if (newFor.has(itemID)) {
-					if (await createParent(itemID, suggestions)) count++;
-					continue;
+				try {
+					if (newFor.has(itemID)) {
+						if (await createParent(itemID, suggestions)) count++;
+					} else {
+						await applyChanges(itemID, suggestions);
+						count++;
+					}
+				} catch (e: any) {
+					Zotero.logError(e);
+					const title = results.find((r) => r.itemID === itemID)?.title ?? String(itemID);
+					failed.push(`${title.slice(0, 60)} (${String(e?.message ?? e).slice(0, 80)})`);
 				}
-				await applyChanges(itemID, suggestions);
-				count++;
 			}
 			const done = new Zotero.ProgressWindow();
 			done.changeHeadline(t("oc-progress-headline"));
 			done.addDescription(t("oc-progress-applied", { count }));
+			if (failed.length) done.addDescription(t("oc-progress-apply-failed", { count: failed.length, items: failed.join("; ") }));
 			done.show();
-			done.startCloseTimer(3000);
+			done.startCloseTimer(failed.length ? 15000 : 3000);
 		},
 	};
 	Zotero.getMainWindow().openDialog(

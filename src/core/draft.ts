@@ -1,5 +1,6 @@
 import { isValidField } from "./schema";
-import { normalizeForCompare, sameValue, similarity } from "./text";
+import { normalizeForCompare, sameSurname, sameValue, similarity, yearOf } from "./text";
+import { isbnTokens, validISBN } from "./identifiers";
 import type { Candidate, Creator, Issue, ItemData, Message, Severity, SourceId, Suggestion } from "./types";
 
 interface Change {
@@ -126,24 +127,40 @@ export class Draft {
 	}
 
 	/**
+	 * Is the record the same work as the item? The titles must match closely, and
+	 * the authors must share a surname (or, if either has no authors, the years
+	 * must be within one year of each other, when both have one).
+	 */
+	sameWork(c: Candidate): boolean {
+		const tf = c.fields.title ? "title" : c.fields.bookTitle ? "bookTitle" : null;
+		const mine = tf ? this.get(tf) : "";
+		if (tf && mine.trim()) {
+			const theirs = c.fields[tf];
+			const main = (t: string) => t.split(/\s*[:;.?]\s/)[0];
+			const titleOK = similarity(mine, theirs) >= 0.8 || (similarity(main(mine), main(theirs)) >= 0.9 && main(mine).split(" ").length >= 3);
+			if (!titleOK) return false;
+		}
+		const myAuthors = this.creators().map((x) => x.lastName ?? x.name ?? "").filter(Boolean);
+		const theirAuthors = (c.creators ?? []).map((x) => x.lastName ?? x.name ?? "").filter(Boolean);
+		if (myAuthors.length && theirAuthors.length) return myAuthors.some((a) => theirAuthors.some((t) => sameSurname(a, t)));
+		const myYear = yearOf(this.get("date"));
+		const theirYear = yearOf(c.fields.date);
+		if (myYear && theirYear) return Math.abs(Number(myYear) - Number(theirYear)) <= 1;
+		return true;
+	}
+
+	/**
 	 * Merge metadata from a resolver. Empty fields are filled (ticked by
 	 * default); fields that already hold a different value are offered as an
 	 * unticked alternative.
 	 */
 	mergeCandidate(c: Candidate): void {
-		// Found by the item's own DOI/ISBN: first make sure it is the same work
-		if (c.verifiedBy) {
-			const tf = c.fields.title ? "title" : c.fields.bookTitle ? "bookTitle" : null;
-			const mine = tf ? this.get(tf) : "";
-			if (tf && mine.trim()) {
-				const theirs = c.fields[tf];
-				const short = (t: string) => t.split(/\s*[:;.?]\s/)[0];
-				const sim = Math.max(similarity(mine, theirs), similarity(short(mine), short(theirs)), extends_(mine, theirs) || extends_(theirs, mine) ? 1 : 0);
-				if (sim < 0.5) {
-					this.issue("warning", "oc-issue-id-mismatch", { id: c.verifiedBy, title: theirs.slice(0, 120) }, tf);
-					return;
-				}
-			}
+		// Found by an identifier: first make sure the record is the same work as the item
+		const idLabel = c.verifiedBy ?? c.checkSameWork;
+		if (idLabel && !this.sameWork(c)) {
+			const tf = c.fields.title ? "title" : c.fields.bookTitle ? "bookTitle" : undefined;
+			this.issue("warning", "oc-issue-id-mismatch", { id: idLabel, title: (tf ? c.fields[tf] : "").slice(0, 120) }, tf);
+			return;
 		}
 		let corrected = 0;
 		for (const [field, value] of Object.entries(c.fields)) {
@@ -159,6 +176,8 @@ export class Draft {
 			} else if (c.tickExtensions !== false && extends_(current, value)) {
 				// The source adds to what is there (e.g. a subtitle, or the phase of an ICJ case)
 				this.set(field, value, c.source, { id: "oc-reason-extended", args: { source: c.source } }, true);
+			} else if (c.checkSameWork && field === "ISBN" && !isbnTokens(current).some(validISBN)) {
+				this.set(field, value, c.source, { id: "oc-reason-isbn-replaced", args: { source: c.source } }, true);
 			} else if (
 				c.verifiedBy &&
 				VERIFY.has(field) &&
@@ -183,7 +202,8 @@ export class Draft {
 		if (c.creators?.length && this.creators().length === 0) {
 			this.setCreators(c.creators, c.source, { id: "oc-reason-filled", args: { source: c.source } });
 		} else if (c.verifiedBy && c.creators?.length && !sameSurnames(this.creators(), c.creators)) {
-			this.setCreators(c.creators, c.source, { id: "oc-reason-verified-differs", args: { source: c.source, id: c.verifiedBy } });
+			// replace only the roles the record has (its authors, say); keep translators, editors etc. from the item
+			this.setCreators(mergeCreators(this.creators(), c.creators), c.source, { id: "oc-reason-verified-differs", args: { source: c.source, id: c.verifiedBy } });
 			corrected++;
 		}
 		if (corrected) this.issue("warning", "oc-issue-verified-differences", { count: corrected, id: c.verifiedBy ?? "", source: c.source });
@@ -244,20 +264,23 @@ export class Draft {
 /** Fields checked against the record for the item's own DOI/ISBN */
 const VERIFY = new Set(["title", "publicationTitle", "bookTitle", "volume", "issue", "pages", "date", "publisher", "edition"]);
 
-function yearOf(s: string): string {
-	return /\b(1[5-9]\d\d|20\d\d)\b/.exec(s)?.[1] ?? "";
+/** The record's creators for the roles it has, plus the item's creators in other roles (translators, editors …) */
+function mergeCreators(mine: Creator[], theirs: Creator[]): Creator[] {
+	const roles = new Set(theirs.map((c) => c.creatorType));
+	return [...theirs, ...mine.filter((c) => !roles.has(c.creatorType))];
 }
 
-/** Same authors (surnames, in any order)? */
-function sameSurnames(a: Creator[], b: Creator[]): boolean {
+/** Same people (surnames, in any order) in the roles the record has? */
+function sameSurnames(mine: Creator[], theirs: Creator[]): boolean {
+	const roles = new Set(theirs.map((c) => c.creatorType));
 	const names = (l: Creator[]) =>
 		l
-			.filter((c) => !/editor|translator|contributor/.test(c.creatorType) || l.every((x) => x.creatorType === c.creatorType))
+			.filter((c) => roles.has(c.creatorType))
 			.map((c) => normalizeForCompare(c.lastName ?? c.name ?? ""))
 			.filter(Boolean)
 			.sort()
 			.join("|");
-	return names(a) === names(b);
+	return names(mine) === names(theirs);
 }
 
 /** True when `value` is `current` plus more text, ignoring case and punctuation. */

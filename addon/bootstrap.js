@@ -41,6 +41,8 @@ function shutdown(data, reason) {
 		chromeHandle.destruct();
 		chromeHandle = null;
 	}
+	// On update or disable: make sure the next start loads the new code, not a cached copy
+	Services.obs.notifyObservers(null, "startupcache-invalidate");
 }
 
 function uninstall() {}

@@ -62,10 +62,20 @@ describe("identifiers written elsewhere", () => {
 		expect(r.by.ISBN).toMatchObject({ suggested: "9780199644704", preselect: true });
 	});
 
-	it("a wrong ISBN is replaced by a valid one from a note or the PDF", async () => {
-		const r = await rulesOnly({ ...item("book", { title: "T", ISBN: "978-0-19-964470-5" }), hints: "Copyright page … ISBN 978-0-19-964470-4" });
-		expect(r.by.ISBN).toMatchObject({ suggested: "9780199644704", reason: { id: "oc-reason-isbn-replaced" } });
-		expect(r.issueIds).toContain("oc-issue-isbn-invalid");
+	it("a wrong ISBN is replaced by a valid one from a note or the PDF, once its record matches the item", async () => {
+		const ol = JSON.stringify({ "ISBN:9780199644704": { title: "The concept of law", authors: [{ name: "H. L. A. Hart" }], publishers: [{ name: "OUP" }], publish_date: "2012" } });
+		const env = fakeEnv({ "openlibrary.org/api/books": ol });
+		const it0 = { ...item("book", { title: "The Concept of Law", ISBN: "978-0-19-964470-5" }, [{ creatorType: "author", firstName: "H. L. A.", lastName: "Hart" }]), hints: "ISBN 978-0-19-964470-4" };
+		const res = await checkItem(it0, env);
+		expect(by(res).ISBN).toMatchObject({ suggested: "9780199644704", reason: { id: "oc-reason-isbn-replaced" } });
+		expect(res.issues.map((i) => i.message.id)).toContain("oc-issue-isbn-invalid");
+	});
+
+	it("an ISBN from a note that belongs to another book is not used", async () => {
+		const ol = JSON.stringify({ "ISBN:9780199644704": { title: "The concept of law", authors: [{ name: "H. L. A. Hart" }], publish_date: "2012" } });
+		const res = await checkItem({ ...item("book", { title: "Axis Rule in Occupied Europe" }, [{ creatorType: "author", firstName: "R", lastName: "Lemkin" }]), hints: "cf. ISBN 978-0-19-964470-4" }, fakeEnv({ "openlibrary.org/api/books": ol }));
+		expect(by(res).ISBN).toBeUndefined();
+		expect(res.issues.map((i) => i.message.id)).toContain("oc-issue-id-mismatch");
 	});
 
 	it("a DOI on the first page of a paper's PDF is used", async () => {

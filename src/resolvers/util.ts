@@ -1,7 +1,7 @@
 import type { Creator, Env } from "../core/types";
 
-export async function getJSON<T = any>(env: Env, url: string, accept = "application/json"): Promise<T> {
-	const text = await env.fetchText(url, { accept });
+export async function getJSON<T = any>(env: Env, url: string, accept = "application/json", headers?: Record<string, string>): Promise<T> {
+	const text = await env.fetchText(url, { accept, headers });
 	return JSON.parse(text) as T;
 }
 

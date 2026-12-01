@@ -2,3 +2,4 @@ node_modules/
 build/
 addon/content/scripts/
 *.xpi
+io.json

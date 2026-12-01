@@ -100,3 +100,38 @@ export function englishDateToISO(s: string | undefined): string {
 	if (!m || !MONTHS[m[2].toLowerCase()]) return "";
 	return `${m[3]}-${String(MONTHS[m[2].toLowerCase()]).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
 }
+
+/** First year (1500–2099) in a string, or "" */
+export function yearOf(s: string | undefined): string {
+	return /\b(1[5-9]\d\d|20\d\d)\b/.exec(s ?? "")?.[1] ?? "";
+}
+
+/** decodeURIComponent that never throws (a stray "%" in a URL is left as it is) */
+export function safeDecode(s: string): string {
+	try {
+		return decodeURIComponent(s);
+	} catch {
+		return s;
+	}
+}
+
+/** Edit distance, for comparing surnames that may be misspelt */
+export function editDistance(a: string, b: string): number {
+	const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array(b.length).fill(0)]);
+	for (let j = 1; j <= b.length; j++) d[0][j] = j;
+	for (let i = 1; i <= a.length; i++)
+		for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+	return d[a.length][b.length];
+}
+
+/** Same surname, allowing one typo in longer names ("Smyth"/"Smith", "Lempkin"/"Lemkin"); never matches an empty name */
+export function sameSurname(a: string | undefined, b: string | undefined): boolean {
+	const x = normalizeForCompare(a);
+	const y = normalizeForCompare(b);
+	if (!x || !y) return false;
+	if (x === y) return true;
+	const lastX = x.split(" ").pop()!;
+	const lastY = y.split(" ").pop()!;
+	if (lastX === lastY && lastX.length >= 3) return true;
+	return Math.min(x.length, y.length) >= 5 && editDistance(x, y) <= 1;
+}

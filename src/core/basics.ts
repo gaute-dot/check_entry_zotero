@@ -11,9 +11,8 @@ import { formatCreators } from "./draft";
 import { isValidField } from "./schema";
 import type { CheckResult, Env, ItemData, Issue, Suggestion } from "./types";
 
-/** Legal material has its own sources and rules; author and year guesses would do more harm than good. */
-const SKIP = ["case", "statute", "bill", "hearing", "patent", "standard"];
-const GENERIC = ["document", "webpage", "manuscript"];
+// Legal material has its own sources and rules; author and year guesses would do more harm than good.
+import { GENERIC_TYPES as GENERIC, LEGAL_TYPES as SKIP } from "./constants";
 
 /** The item as it would be after applying the ticked suggestions. */
 export function applyTicked(original: ItemData, result: CheckResult): ItemData {

@@ -3,7 +3,7 @@
  * changes with a checkbox on each row. Only ticked rows are applied.
  */
 import type { Suggestion } from "../core/types";
-import type { DialogIO, DialogItem, ShownMessage } from "./shared";
+import type { DialogIO, DialogItem, ShownMessage, ShownSuggestion } from "./shared";
 
 const HTML = "http://www.w3.org/1999/xhtml";
 
@@ -29,7 +29,7 @@ function valueCell(value: string): HTMLElement {
 	return td;
 }
 
-const boxes: { box: HTMLInputElement; itemID: number; suggestion: Suggestion }[] = [];
+const boxes: { box: HTMLInputElement; itemID: number; suggestion: ShownSuggestion }[] = [];
 
 function renderItem(item: DialogItem): HTMLElement {
 	const section = el("section", { class: "item" });
@@ -87,13 +87,44 @@ function renderItem(item: DialogItem): HTMLElement {
 		};
 		box.addEventListener("change", exclusive);
 		tr.addEventListener("click", (ev) => {
+			if (box.disabled) return;
 			if (ev.target !== box && (ev.target as Element).localName !== "label") {
 				box.checked = !box.checked;
 				exclusive();
+				box.dispatchEvent(new Event("change"));
 			}
 		});
 	}
+	linkToTypeRow(item.itemID);
 	return section;
+}
+
+/**
+ * Rows that only apply with the item-type change (fields of the new type, or the
+ * fields of a new item) are switched off while the type row is unticked, so
+ * nothing is silently skipped when applying.
+ */
+function linkToTypeRow(itemID: number): void {
+	const mine = boxes.filter((b) => b.itemID === itemID);
+	const type = mine.find((b) => b.suggestion.field === "itemType");
+	const deps = mine.filter((b) => b.suggestion.needsType);
+	if (!type || !deps.length) return;
+	const remembered = new Map(deps.map((d) => [d, d.box.checked]));
+	const update = () => {
+		for (const d of deps) {
+			if (type.box.checked) {
+				if (d.box.disabled) d.box.checked = remembered.get(d) ?? false;
+				d.box.disabled = false;
+			} else {
+				if (!d.box.disabled) remembered.set(d, d.box.checked);
+				d.box.checked = false;
+				d.box.disabled = true;
+			}
+			d.box.closest("tr")?.classList.toggle("disabled", d.box.disabled);
+		}
+	};
+	type.box.addEventListener("change", update);
+	update();
 }
 
 function init(): void {
@@ -110,18 +141,25 @@ function init(): void {
 		const seen = new Set<string>();
 		for (const b of boxes) {
 			const key = b.itemID + "\u0000" + b.suggestion.field;
+			if (b.box.disabled) continue;
 			b.box.checked = !seen.has(key);
 			seen.add(key);
+			b.box.dispatchEvent(new Event("change"));
 		}
 	});
-	document.getElementById("oc-select-none")!.addEventListener("command", () => boxes.forEach((b) => (b.box.checked = false)));
+	document.getElementById("oc-select-none")!.addEventListener("command", () =>
+		boxes.forEach((b) => {
+			b.box.checked = false;
+			b.box.dispatchEvent(new Event("change"));
+		}),
+	);
 	document.getElementById("oc-cancel")!.addEventListener("command", () => window.close());
 	const apply = document.getElementById("oc-apply") as any;
 	apply.addEventListener("command", async () => {
 		apply.disabled = true;
 		const byItem = new Map<number, Suggestion[]>();
 		for (const b of boxes) {
-			if (!b.box.checked) continue;
+			if (!b.box.checked || b.box.disabled) continue;
 			// strip the display-only properties before handing back
 			const { field, current, suggested, creators, source, reason, preselect } = b.suggestion;
 			const list = byItem.get(b.itemID) ?? [];

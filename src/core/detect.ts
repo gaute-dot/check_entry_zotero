@@ -1,6 +1,5 @@
 import {
 	normalizeDOI,
-	normalizeISBN,
 	parseECHRAppNo,
 	parseECLI,
 	parseEUCase,
@@ -29,6 +28,7 @@ import {
 	type UKLegislationRef,
 } from "./citations";
 import type { ItemData } from "./types";
+import { safeDecode } from "./text";
 import { isbnTokens, labelledISBN, validISBN } from "./identifiers";
 
 function firstValidISBN(s: string | undefined): string | null {
@@ -58,6 +58,9 @@ export interface Detected {
 	ukLegislation: UKLegislationRef | null;
 	doi: string | null;
 	isbn: string | null;
+	/** The DOI/ISBN is in the item's own fields (DOI, ISBN, URL, Extra), not only in notes or the PDF */
+	doiTrusted: boolean;
+	isbnTrusted: boolean;
 	/** UN document symbol, e.g. A/RES/70/1 */
 	unSymbol: UNSymbol | null;
 	/** A whole citation typed into the Title field */
@@ -105,7 +108,10 @@ export function detect(item: ItemData): Detected {
 		doi: normalizeDOI(f.DOI) ?? normalizeDOI(f.url) ?? normalizeDOI(f.extra) ?? hintDOI(item.hints),
 		// a valid ISBN from the ISBN field, else one written in Extra, notes or the PDF
 		isbn: firstValidISBN(f.ISBN) ?? labelledISBN(f.extra ?? "") ?? labelledISBN(item.hints ?? ""),
-		unSymbol: parseUNSymbol([f.reportNumber, f.number, f.publicLawNumber, f.billNumber, f.documentNumber, f.title, f.shortTitle, f.extra, decodeURIComponent(f.url ?? "").replace(/^https?:\/\/[^/]+\//, " ")].filter(Boolean).join("\n")),
+		// identifiers from the item's own fields are trusted; ones from notes or the PDF may belong to another work
+		doiTrusted: !!(normalizeDOI(f.DOI) ?? normalizeDOI(f.url) ?? normalizeDOI(f.extra)),
+		isbnTrusted: !!(firstValidISBN(f.ISBN) ?? labelledISBN(f.extra ?? "")),
+		unSymbol: parseUNSymbol([f.reportNumber, f.number, f.publicLawNumber, f.billNumber, f.documentNumber, f.title, f.shortTitle, f.extra, safeDecode(f.url ?? "").replace(/^https?:\/\/[^/]+\//, " ")].filter(Boolean).join("\n")),
 		titleCitation: null,
 		unBody: null,
 		generalComment: null,

@@ -1,10 +1,10 @@
 /** Resolvers for secondary sources: Crossref, OpenAlex and Open Library. */
 import type { Detected } from "../core/detect";
-import { isoDate, normalizeForCompare, similarity, stripTags } from "../core/text";
+import { isoDate, sameSurname, similarity, stripTags, yearOf } from "../core/text";
 import type { Candidate, Creator, Env, ItemData } from "../core/types";
 import type { Resolver } from "./index";
 import { getJSON, splitName } from "./util";
-import { findBook, googleByISBN, googleEnabled, nbByISBN, type CatalogueHit } from "./catalogues";
+import { findBook, googleByISBN, googleEnabled, nbByISBN, openAlexHeaders, type CatalogueHit } from "./catalogues";
 import { isbn13 } from "../core/identifiers";
 
 const SCHOLARLY_TYPES = [
@@ -13,7 +13,6 @@ const SCHOLARLY_TYPES = [
 ];
 /** Types that are searched by title when they have no DOI (books go to the book catalogues) */
 const SEARCHABLE = ["journalArticle", "preprint", "conferencePaper", "bookSection", "encyclopediaArticle", "magazineArticle"];
-const yearOfItem = (item: ItemData) => /\b(1[5-9]\d\d|20\d\d)\b/.exec(item.fields.date ?? "")?.[1] ?? "";
 
 function titleOf(item: ItemData): string {
 	return item.fields.title ?? "";
@@ -43,6 +42,7 @@ interface CrossrefWork {
 	ISSN?: string[];
 	ISBN?: string[];
 	issued?: { "date-parts"?: (number | null)[][] };
+	"published-print"?: { "date-parts"?: (number | null)[][] };
 	edition?: string;
 }
 
@@ -57,7 +57,8 @@ function crossrefCreators(w: CrossrefWork, itemType: string): Creator[] {
 }
 
 export function crossrefToCandidate(w: CrossrefWork, itemType: string, confidence: number): Candidate {
-	const dp = w.issued?.["date-parts"]?.[0];
+	// OSCOLA cites the print year: "issued" is the earliest date, often the online-first one
+	const dp = (w["published-print"]?.["date-parts"]?.[0]?.[0] ? w["published-print"] : w.issued)?.["date-parts"]?.[0];
 	const date = dp && dp[0] ? isoDate(dp[0], dp[1] ?? undefined, dp[2] ?? undefined) : "";
 	const title = stripTags([w.title?.[0], w.subtitle?.[0]].filter(Boolean).join(": "));
 	const container = stripTags(w["container-title"]?.[0] ?? "");
@@ -107,12 +108,12 @@ export const crossref: Resolver = {
 				env,
 				`https://api.crossref.org/works/${encodeURIComponent(d.doi)}${mailto ? "?" + mailto : ""}`,
 			);
-			return { ...crossrefToCandidate(res.message, item.itemType, 1), verifiedBy: `DOI ${d.doi}` };
+			return { ...crossrefToCandidate(res.message, item.itemType, 1), ...idOrigin(`DOI ${d.doi}`, d.doiTrusted) };
 		}
 		// 1. full title + first author + year; 2. main title only (before a colon)
 		const title = titleOf(item);
 		const author = firstAuthorLast(item);
-		const year = yearOfItem(item);
+		const year = yearOf(item.fields.date);
 		const queries = [[title, year].filter(Boolean).join(" "), title.split(/\s*[:;]\s/)[0]];
 		let low: Candidate | null = null;
 		for (const q of [...new Set(queries)]) {
@@ -141,10 +142,17 @@ function bestMatch<T>(item: ItemData, hits: T[], title: (t: T) => string, toCand
 	}
 	if (!best || best.score < 0.85) return null;
 	const c = toCandidate(best.hit, best.score);
-	const last = firstAuthorLast(item);
-	if (last && c.creators?.length) {
-		const theirs = c.creators.map((x) => (x.lastName ?? x.name ?? "").toLowerCase());
-		if (!theirs.some((n) => n.includes(last.toLowerCase()) || last.toLowerCase().includes(n))) return { ...c, confidence: 0.5 };
+	const authors = item.creators.map((x) => x.lastName ?? x.name ?? "").filter(Boolean);
+	if (authors.length) {
+		// the record must share an author with the item
+		const theirs = (c.creators ?? []).map((x) => x.lastName ?? x.name ?? "").filter(Boolean);
+		if (!theirs.length || !authors.some((a) => theirs.some((t) => sameSurname(a, t)))) return { ...c, confidence: 0.5 };
+	} else {
+		// No author to compare: a title alone matches reviews, editorials and other works with the same
+		// title, so the year must agree too. Without a year, nothing is accepted.
+		const mine = yearOf(item.fields.date);
+		const theirs = yearOf(c.fields.date);
+		if (!mine || !theirs || Math.abs(Number(mine) - Number(theirs)) > 1) return { ...c, confidence: 0.5 };
 	}
 	return c;
 }
@@ -166,16 +174,17 @@ export const openalex: Resolver = {
 	fallbackFor: "crossref",
 	applies: (item, d) => SCHOLARLY_TYPES.includes(item.itemType) && (!!d.doi || (SEARCHABLE.includes(item.itemType) && titleOf(item).length >= 8)),
 	async resolve(item, d, env) {
-		const key = env.apiKeys?.openalex ? `api_key=${encodeURIComponent(env.apiKeys.openalex)}` : "";
 		if (!d.doi) {
 			const res = await getJSON<{ results?: OpenAlexWork[] }>(
 				env,
-				`https://api.openalex.org/works?search=${encodeURIComponent(titleOf(item))}&per-page=10${key ? "&" + key : ""}`,
+				`https://api.openalex.org/works?search=${encodeURIComponent(titleOf(item))}&per-page=10`,
+				"application/json",
+				openAlexHeaders(env),
 			);
 			return bestMatch(item, res.results ?? [], (w) => w.display_name ?? "", (w, conf) => ({ ...openAlexToCandidate(w, item, w.doi?.replace(/^https?:\/\/doi\.org\//, "") ?? ""), confidence: conf }));
 		}
-		const w = await getJSON<OpenAlexWork>(env, `https://api.openalex.org/works/doi:${encodeURIComponent(d.doi!)}${key ? "?" + key : ""}`);
-		return { ...openAlexToCandidate(w, item, d.doi!), verifiedBy: `DOI ${d.doi}` };
+		const w = await getJSON<OpenAlexWork>(env, `https://api.openalex.org/works/doi:${encodeURIComponent(d.doi!)}`, "application/json", openAlexHeaders(env));
+		return { ...openAlexToCandidate(w, item, d.doi!), ...idOrigin(`DOI ${d.doi}`, d.doiTrusted) };
 	},
 };
 
@@ -212,15 +221,20 @@ interface OpenLibraryBook {
 	number_of_pages?: number;
 }
 
-function hitToCandidate(h: CatalogueHit, itemType: string, verifiedBy?: string): Candidate {
+function hitToCandidate(h: CatalogueHit, itemType: string, by: Partial<Candidate>): Candidate {
 	const fields: Record<string, string> = { date: h.year, publisher: h.publisher ?? "" };
 	if (itemType === "book") {
 		fields.title = h.title;
 		if (h.pages) fields.numPages = h.pages;
-		return { source: h.source, fields, creators: h.creators, confidence: 1, verifiedBy };
+		return { source: h.source, fields, creators: h.creators, confidence: 1, ...by };
 	}
 	fields.bookTitle = h.title;
-	return { source: h.source, fields, confidence: 1, verifiedBy };
+	return { source: h.source, fields, confidence: 1, ...by };
+}
+
+/** A record found by the item's own identifier corrects the item; one found via a note or the PDF must first prove it is the same work */
+function idOrigin(label: string, trusted: boolean): Partial<Candidate> {
+	return trusted ? { verifiedBy: label } : { checkSameWork: label };
 }
 
 /**
@@ -236,7 +250,8 @@ export const openlibrary: Resolver = {
 			const year = /\b(1[5-9]\d\d|20\d\d)\b/.exec(item.fields.date ?? "")?.[1];
 			return findBook(env, item.fields.title ?? "", item.creators, year);
 		}
-		const by = `ISBN ${d.isbn}`;
+		const by = idOrigin(`ISBN ${d.isbn}`, d.isbnTrusted);
+		const withIsbn = (c: Candidate): Candidate => (d.isbnTrusted ? c : { ...c, fields: { ...c.fields, ISBN: d.isbn! } });
 		if (env.enabledSources?.openlibrary !== false) {
 			const key = `ISBN:${d.isbn}`;
 			const res = await getJSON<Record<string, OpenLibraryBook>>(
@@ -255,19 +270,19 @@ export const openlibrary: Resolver = {
 				if (item.itemType === "book") {
 					fields.title = title;
 					fields.numPages = b.number_of_pages ? String(b.number_of_pages) : "";
-					return { source: "openlibrary", fields, creators: (b.authors ?? []).map((a) => splitName(a.name)), confidence: 1, verifiedBy: by };
+					return withIsbn({ source: "openlibrary", fields, creators: (b.authors ?? []).map((a) => splitName(a.name)), confidence: 1, ...by });
 				}
 				fields.bookTitle = title;
-				return { source: "openlibrary", fields, confidence: 1, verifiedBy: by };
+				return withIsbn({ source: "openlibrary", fields, confidence: 1, ...by });
 			}
 		}
 		if (env.enabledSources?.nb !== false) {
 			const h = await nbByISBN(env, isbn13(d.isbn)).catch(() => null);
-			if (h) return hitToCandidate(h, item.itemType, by);
+			if (h) return withIsbn(hitToCandidate(h, item.itemType, by));
 		}
 		if (googleEnabled(env)) {
 			const h = await googleByISBN(env, d.isbn).catch(() => null);
-			if (h) return hitToCandidate(h, item.itemType, by);
+			if (h) return withIsbn(hitToCandidate(h, item.itemType, by));
 		}
 		return null;
 	},

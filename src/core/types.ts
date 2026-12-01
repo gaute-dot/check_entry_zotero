@@ -88,8 +88,10 @@ export interface Candidate {
 	confidence: number;
 	/** Notes for the user (shown as "info" in the review dialog) */
 	notes?: Message[];
-	/** Found by an identifier (DOI, ISBN): differing values in the item are corrected, not just offered */
+	/** Found by the item's own identifier (DOI, ISBN): differing values in the item are corrected, not just offered */
 	verifiedBy?: string;
+	/** Found by an identifier from a note or the PDF: only used if it is clearly the same work (never corrects) */
+	checkSameWork?: string;
 	/** Tick a fetched value that only adds to the user's value (default true) */
 	tickExtensions?: boolean;
 }

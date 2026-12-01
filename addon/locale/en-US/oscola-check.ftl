@@ -4,12 +4,16 @@ oc-menu-check =
     .label = Check metadata…
 oc-progress-headline = Meta Checker
 oc-progress-item = Checking { $current } of { $total }: { $title }
-oc-progress-none = Select one or more regular items (not notes or attachments).
+oc-progress-none = Select one or more items, or files that have no item yet (not notes).
 oc-progress-error = Meta Checker stopped with an error: { $error }
 oc-progress-applied = Updated { $count ->
     [one] 1 item
    *[other] { $count } items
 }.
+oc-progress-apply-failed = { $count ->
+    [one] 1 item could not be updated
+   *[other] { $count } items could not be updated
+}: { $items }
 
 ## Review dialog
 
@@ -229,3 +233,5 @@ oc-prefs-source-google-books =
     .label = Google Books (off by default: sends titles and ISBNs to Google)
 oc-prefs-google-key =
     .value = Google Books API key (optional; avoids Google's shared daily limit):
+oc-prefs-zotero-recognizer =
+    .label = For files without an item, use Zotero's own recognition service first (sends the text of the first pages to Zotero, like “Retrieve Metadata for PDF”)

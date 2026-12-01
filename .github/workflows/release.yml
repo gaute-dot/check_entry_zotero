@@ -15,7 +15,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Read version
         id: version
         run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
@@ -30,16 +30,18 @@ jobs:
           fi
       - if: steps.exists.outputs.skip != 'true'
         name: Check that updates.json lists this version
-        run: node -e "const t='${{ steps.version.outputs.tag }}';const u=require('./updates.json').addons['oscola-check@check-entry-zotero'].updates; if(!u.some(x=>'v'+x.version===t&&x.update_link.includes('/'+t+'/'))){console.error('updates.json has no correct entry for '+t);process.exit(1)}"
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: node -e "const t=process.env.TAG;const u=require('./updates.json').addons['oscola-check@check-entry-zotero'].updates; if(!u.some(x=>'v'+x.version===t&&x.update_link.includes('/'+t+'/'))){console.error('updates.json has no correct entry for '+t);process.exit(1)}"
       - if: steps.exists.outputs.skip != 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
       - if: steps.exists.outputs.skip != 'true'
         run: npm ci && npm run check
       - if: steps.exists.outputs.skip != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           target_commitish: ${{ github.sha }}

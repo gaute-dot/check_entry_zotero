@@ -1,4 +1,5 @@
 import { RESOLVERS } from "../resolvers/index";
+import { GENERIC_TYPES } from "./constants";
 import { convertItem } from "./convert";
 import { detect } from "./detect";
 import { Draft } from "./draft";
@@ -11,18 +12,16 @@ const MIN_CONFIDENCE = 0.8;
 /**
  * Check one item: look it up in the applicable online sources, merge what
  * was found, apply the OSCOLA rules and return the proposed changes.
- * Nothing is written to Zotero here.
+ * Nothing is written to Zotero here. When a generic item (Document, Web Page)
+ * is clearly something else, the type change starts ticked.
  */
-/** Generic item types: when such an item is clearly something else, the type change starts ticked. */
-const GENERIC_TYPES = ["document", "webpage", "manuscript"];
-
 export async function checkItem(original: ItemData, env: Env, opts: { online?: boolean } = {}): Promise<CheckResult> {
 	// If the item should have another type (a UN resolution saved as a Document, say),
 	// check it as that type, so every field can be suggested in one go.
-	const first = detect(original);
-	const target = first.impliedType;
+	const detected = detect(original);
+	const target = detected.impliedType;
 	const item = target ? convertItem(original, target) : original;
-	const d = target ? { ...detect(item), impliedType: null } : first;
+	const d = target ? { ...detect(item), impliedType: null } : detected;
 	const draft = target
 		? new Draft(item, original.itemType, { id: "oc-reason-item-type", args: { type: target } }, GENERIC_TYPES.includes(original.itemType))
 		: new Draft(item);

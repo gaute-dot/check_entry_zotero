@@ -76,7 +76,8 @@ function generalRules(draft: Draft, d: Detected): void {
 
 	// Identifiers: check the ones in the item; move ones found in Extra, notes or the PDF into their field
 	for (const p of checkIdentifiers(draft.original.fields)) draft.issue("warning", p.id, { value: p.value }, p.field);
-	if (draft.isValid("ISBN") && d.isbn) {
+	// (only identifiers from the item's own fields; ones from notes or the PDF are added by the lookup if it confirms them)
+	if (draft.isValid("ISBN") && d.isbn && d.isbnTrusted) {
 		const cur = draft.get("ISBN");
 		if (!cur.trim()) draft.set("ISBN", d.isbn, "rules", R("oc-reason-isbn-found"));
 		else if (!isbnTokens(cur).some(validISBN)) draft.set("ISBN", d.isbn, "rules", R("oc-reason-isbn-replaced"));
@@ -86,7 +87,7 @@ function generalRules(draft: Draft, d: Detected): void {
 		const current = draft.get("DOI");
 		if (current && d.doi && current !== d.doi) {
 			draft.set("DOI", d.doi, "rules", R("oc-reason-doi-normalise"));
-		} else if (!current && d.doi) {
+		} else if (!current && d.doi && d.doiTrusted) {
 			draft.set("DOI", d.doi, "rules", R("oc-reason-doi-from-url"));
 		}
 	}

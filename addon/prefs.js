@@ -11,6 +11,7 @@ pref("extensions.oscola-check.source.untc", true);
 pref("extensions.oscola-check.source.icj", true);
 pref("extensions.oscola-check.source.nb", true);
 pref("extensions.oscola-check.source.google-books", false);
+pref("extensions.oscola-check.zoteroRecognizer", true);
 pref("extensions.oscola-check.googleKey", "");
 pref("extensions.oscola-check.contactEmail", "");
 pref("extensions.oscola-check.openalexKey", "");

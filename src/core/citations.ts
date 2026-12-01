@@ -2,6 +2,7 @@
  * Parsers for legal citations and identifiers that appear in item fields.
  * All functions are pure and return null when nothing is recognised.
  */
+import { yearOf as firstYear } from "./text";
 
 // ---------------------------------------------------------------- UK / Irish neutral citations
 
@@ -380,10 +381,9 @@ export function normalizeISBN(s: string | undefined): string | null {
 	return null;
 }
 
+/** Year in a date, or null (text.yearOf returns "" instead) */
 export function yearOf(date: string | undefined): string | null {
-	if (!date) return null;
-	const m = /\b(1[5-9]\d\d|20\d\d)\b/.exec(date);
-	return m ? m[1] : null;
+	return firstYear(date) || null;
 }
 
 // ---------------------------------------------------------------- United Nations documents
